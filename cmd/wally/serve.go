@@ -122,6 +122,9 @@ func (a *app) printServeBanner(cfg *config.Config, addr string) {
 	fmt.Fprintf(a.stdout, "Model: %s\n", cfg.Agents.Defaults.Model)
 	fmt.Fprintf(a.stdout, "Session: %s (or api:<session_id>)\n", api.DefaultSessionKey)
 	fmt.Fprintf(a.stdout, "Timeout: %s\n", cfg.API.TurnTimeout())
+	if cfg.Langfuse.Enabled {
+		fmt.Fprintf(a.stdout, "Langfuse: %s\n", cfg.Langfuse.Host)
+	}
 	fmt.Fprintln(a.stdout, "Press Ctrl-C to stop.")
 }
 

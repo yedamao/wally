@@ -46,6 +46,8 @@ func (a *app) status(ctx context.Context, args []string) error {
 		keyInFile[p.Name] = cfg.Providers.Get(p.Name).APIKey != ""
 	}
 	apiKeyInFile := cfg.API.APIKey != ""
+	lfPubInFile := cfg.Langfuse.PublicKey != ""
+	lfSecInFile := cfg.Langfuse.SecretKey != ""
 	cfg.ApplyEnv(a.getenv)
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -118,6 +120,17 @@ func (a *app) status(ctx context.Context, args []string) error {
 	row("Channels:", "%s", channelSummary(cfg.Channels, a.getenv, path))
 	row("API:", "http://%s/v1, in the gateway %s, timeout %s, key %s", cfg.API.Addr(), onOff(cfg.API.Enabled),
 		cfg.API.TurnTimeout(), keySource(apiKeyInFile, a.getenv(config.EnvAPIKey) != "" || a.getenv(config.LegacyEnvAPIKey) != ""))
+	if !cfg.Langfuse.Enabled {
+		row("Langfuse:", "off")
+	} else {
+		envPart := ""
+		if cfg.Langfuse.Environment != "" {
+			envPart = ", env " + cfg.Langfuse.Environment
+		}
+		row("Langfuse:", "on, host %s%s, publicKey %s, secretKey %s", cfg.Langfuse.Host, envPart,
+			keySource(lfPubInFile, config.LangfusePublicKeyFromEnv(a.getenv) != ""),
+			keySource(lfSecInFile, config.LangfuseSecretKeyFromEnv(a.getenv) != ""))
+	}
 	row("API keys:", "")
 	for _, p := range config.Presets() {
 		row("  "+p.Name, "%s", keySource(keyInFile[p.Name], a.getenv(config.EnvKeyName(p.Name)) != "" || a.getenv(config.LegacyEnvKeyName(p.Name)) != ""))

@@ -272,9 +272,10 @@ type Status struct {
 	// Workspace is the workspace directory's base name.
 	Workspace string `json:"workspace"`
 	// Channels lists the configured channels by name.
-	Channels   []ChannelStatus `json:"channels"`
-	APIEnabled bool            `json:"api_enabled"`
-	Tools      ToolStatus      `json:"tools"`
+	Channels        []ChannelStatus `json:"channels"`
+	APIEnabled      bool            `json:"api_enabled"`
+	LangfuseEnabled bool            `json:"langfuse_enabled,omitempty"`
+	Tools           ToolStatus      `json:"tools"`
 }
 
 // ChannelStatus is one configured channel in a Status.

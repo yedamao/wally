@@ -1631,6 +1631,57 @@ print(resp.choices[0].message.content)
   which has no chat to deliver to; their replies only land in the
   session's history.
 
+### Langfuse observability
+
+Wally can export traces for agent turns, LLM generations, tool calls, history
+consolidation, Dream runs, and heartbeats to [Langfuse](https://langfuse.com)
+over Langfuse's native OTLP/HTTP endpoint (`/api/public/otel/v1/traces`,
+compatible with Langfuse v3 and v4) with no extra binary dependencies:
+
+```json
+{
+  "langfuse": {
+    "enabled": true,
+    "host": "https://cloud.langfuse.com",
+    "publicKey": "pk-lf-...",
+    "secretKey": "sk-lf-...",
+    "environment": "production",
+    "flushIntervalS": 5
+  }
+}
+```
+
+Or configure via environment variables (keep keys out of `config.json` if you
+prefer). `WALLY_LANGFUSE_*` variables take precedence over standard
+`LANGFUSE_*` variables:
+
+- `WALLY_LANGFUSE_ENABLED` / `LANGFUSE_ENABLED` (`true`/`false`)
+- `WALLY_LANGFUSE_HOST` / `WALLY_LANGFUSE_BASE_URL` / `LANGFUSE_BASE_URL` / `LANGFUSE_HOST` (default `https://cloud.langfuse.com`)
+- `WALLY_LANGFUSE_PUBLIC_KEY` / `LANGFUSE_PUBLIC_KEY`
+- `WALLY_LANGFUSE_SECRET_KEY` / `LANGFUSE_SECRET_KEY`
+- `WALLY_LANGFUSE_ENVIRONMENT` / `LANGFUSE_TRACING_ENVIRONMENT` / `LANGFUSE_ENVIRONMENT`
+- `WALLY_LANGFUSE_RELEASE` / `LANGFUSE_RELEASE` (defaults to Wally's version)
+
+What is traced:
+
+- **Agent turns (`wally.turn`)**: root `agent` span with `sessionId` (session key),
+  `userId` (sender ID), channel tag, user input, final reply, iteration count,
+  and stop reason.
+- **LLM generations (`<provider>.chat`)**: child `generation` spans for primary
+  and fallback model calls, capturing resolved model name, parameters, messages
+  (raw base64 image blobs omitted), response/tool calls, token `usageDetails`,
+  errors, and streaming time-to-first-token (`completion_start_time`).
+- **Tool executions (`<tool_name>`)**: child `tool` spans with arguments,
+  output, and `ERROR` level on failure.
+- **Memory & background jobs**: `/compact` (`wally.compact`), auto-consolidation
+  (`consolidate`), Dream (`wally.dream`), and heartbeat (`wally.heartbeat` with
+  nested turn and `heartbeat.evaluate` spans).
+
+Spans are batched asynchronously in the background and flushed automatically on
+exit (`agent`, `dream`, `cron run`) and graceful shutdown (`gateway`, `serve`).
+`wally status` shows whether Langfuse is on and where each key comes from,
+never printing key values.
+
 ## Architecture
 
 ```
