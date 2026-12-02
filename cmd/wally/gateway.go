@@ -248,6 +248,9 @@ func (a *app) gateway(ctx context.Context, args []string) (err error) {
 		} else {
 			fmt.Fprintln(a.stdout, "Heartbeat: disabled")
 		}
+		if rt.cfg.Langfuse.Enabled {
+			fmt.Fprintf(a.stdout, "Langfuse: %s\n", rt.cfg.Langfuse.Host)
+		}
 		if apiAddr != "" {
 			a.printAPIEndpoint(rt.cfg, apiAddr)
 			if a.apiReady != nil {

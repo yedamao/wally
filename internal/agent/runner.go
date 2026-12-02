@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yedamao/wally/internal/langfuse"
 	"github.com/yedamao/wally/internal/providers"
 	"github.com/yedamao/wally/internal/tools"
 )
@@ -81,6 +82,9 @@ type RunSpec struct {
 	Temperature *float64
 	// Hooks observes the run; nil means NopHooks.
 	Hooks Hooks
+	// Tracer, when set, records each tool call in the run as a Langfuse
+	// tool observation.
+	Tracer *langfuse.Tracer
 	// Stream asks the provider to stream its responses, passing the text
 	// to Hooks.OnDelta and any thinking to Hooks.OnThinking as it arrives.
 	// Providers that cannot stream answer as usual, without deltas.
@@ -118,10 +122,14 @@ func NewRunner(p providers.Provider) *Runner { return &Runner{provider: p} }
 // limit is reached, the provider fails, or ctx ends. On provider failure or
 // cancellation it returns the partial result together with the error.
 func (r *Runner) Run(ctx context.Context, spec RunSpec) (*RunResult, error) {
+	hooks := spec.Hooks
+	if spec.Tracer != nil {
+		hooks = joinHooks(hooks, newTraceHooks(spec.Tracer))
+	}
 	run := &run{
 		runner:  r,
 		spec:    spec,
-		hooks:   spec.Hooks,
+		hooks:   hooks,
 		maxIter: spec.MaxIterations,
 		defs:    toolDefs(spec.Tools),
 		res:     &RunResult{Messages: slices.Clone(spec.Messages), start: len(spec.Messages)},

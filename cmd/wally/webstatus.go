@@ -22,13 +22,14 @@ import (
 func webStatus(cfg *config.Config, started time.Time, running func() []string) func() websocket.Status {
 	d := cfg.Agents.Defaults
 	base := websocket.Status{
-		Version:    version,
-		Go:         runtime.Version(),
-		StartedAt:  started.UTC().Truncate(time.Second),
-		Model:      d.Model,
-		Provider:   d.Provider,
-		APIEnabled: cfg.API.Enabled,
-		Tools:      websocket.ToolStatus{Exec: cfg.Tools.Exec.Enable, WebFetch: cfg.Tools.Web.Enable, Browser: cfg.Tools.Browser.Enable},
+		Version:         version,
+		Go:              runtime.Version(),
+		StartedAt:       started.UTC().Truncate(time.Second),
+		Model:           d.Model,
+		Provider:        d.Provider,
+		APIEnabled:      cfg.API.Enabled,
+		LangfuseEnabled: cfg.Langfuse.Enabled,
+		Tools:           websocket.ToolStatus{Exec: cfg.Tools.Exec.Enable, WebFetch: cfg.Tools.Web.Enable, Browser: cfg.Tools.Browser.Enable},
 	}
 	if t, err := cfg.Resolve(d.Provider, d.Model); err == nil {
 		base.Provider = t.Preset.Name

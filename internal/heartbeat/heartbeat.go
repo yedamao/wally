@@ -17,6 +17,7 @@ import (
 
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/fsutil"
+	"github.com/yedamao/wally/internal/langfuse"
 	"github.com/yedamao/wally/internal/providers"
 	"github.com/yedamao/wally/internal/session"
 )
@@ -123,6 +124,9 @@ type Config struct {
 	Record func(ctx context.Context, sessionKey string, msgs ...providers.Message) error
 	// Deliver sends a result to its chat.
 	Deliver func(ctx context.Context, msg bus.OutboundMessage) error
+	// Tracer, when set, groups the heartbeat turn and evaluation into a
+	// single Langfuse trace.
+	Tracer *langfuse.Tracer
 	// Logger defaults to discarding output.
 	Logger *slog.Logger
 }
@@ -190,7 +194,18 @@ func (r *Runner) Run(ctx context.Context) (Result, error) {
 	}
 
 	prompt := Prompt(content)
-	reply, err := r.cfg.Turn(ctx, bus.InboundMessage{
+	hbCtx, hbSpan := r.cfg.Tracer.StartTrace(ctx, langfuse.TraceOptions{
+		Name:            "wally.heartbeat",
+		ObservationType: langfuse.TypeChain,
+		SessionID:       SessionKey,
+		UserID:          SenderID,
+		Input:           prompt,
+		Tags:            []string{"heartbeat", channel},
+		Metadata:        map[string]any{"channel": channel, "chat_id": chatID},
+	})
+	defer hbSpan.End()
+
+	reply, err := r.cfg.Turn(hbCtx, bus.InboundMessage{
 		Channel:            channel,
 		ChatID:             chatID,
 		SenderID:           SenderID,
@@ -199,24 +214,36 @@ func (r *Runner) Run(ctx context.Context) (Result, error) {
 		SessionKeyOverride: SessionKey,
 	})
 	if err != nil {
+		hbSpan.RecordError(err)
 		return Result{}, err
 	}
 	res := Result{Response: reply}
 	if strings.TrimSpace(reply) == "" {
+		hbSpan.SetMetadata("notified", false)
 		return res, nil
 	}
-	if !Evaluate(ctx, r.cfg.Provider, r.cfg.Model, EvaluatorPrompt(r.cfg.Workspace, r.log), prompt, reply, r.log) {
+	evalCtx, evalSpan := r.cfg.Tracer.StartSpan(hbCtx, "heartbeat.evaluate", langfuse.TypeEvaluator)
+	evalSpan.SetInput(reply)
+	notify := Evaluate(evalCtx, r.cfg.Provider, r.cfg.Model, EvaluatorPrompt(r.cfg.Workspace, r.log), prompt, reply, r.log)
+	evalSpan.SetOutput(map[string]any{"should_notify": notify})
+	evalSpan.End()
+	if !notify {
 		r.log.Info("heartbeat: silenced by post-run evaluation")
+		hbSpan.SetOutput(reply)
+		hbSpan.SetMetadata("notified", false)
 		return res, nil
 	}
 	r.log.Info("heartbeat: delivering response", "channel", channel, "chat_id", chatID)
-	if err := r.cfg.Deliver(ctx, bus.OutboundMessage{Channel: channel, ChatID: chatID, Content: reply}); err != nil {
+	if err := r.cfg.Deliver(hbCtx, bus.OutboundMessage{Channel: channel, ChatID: chatID, Content: reply}); err != nil {
+		hbSpan.RecordError(err)
 		return res, fmt.Errorf("deliver: %w", err)
 	}
 	res.Notified = true
+	hbSpan.SetOutput(reply)
+	hbSpan.SetMetadata("notified", true)
 	if r.cfg.Record != nil {
 		msg := providers.Message{Role: providers.RoleAssistant, Content: reply}
-		if err := r.cfg.Record(ctx, channel+":"+chatID, msg); err != nil {
+		if err := r.cfg.Record(hbCtx, channel+":"+chatID, msg); err != nil {
 			r.log.Warn("heartbeat: record delivery", "error", err)
 		}
 	}
