@@ -56,12 +56,21 @@ type FallbackModel struct {
 	Model    string `json:"model"`
 }
 
+// AllowedPath is one entry of ToolSettings.AllowedPaths: an absolute directory
+// outside the workspace and its access mode ("ro" or "rw").
+type AllowedPath struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"`
+}
+
 // ToolSettings are the editable tool switches.
 type ToolSettings struct {
-	Exec        bool   `json:"exec"`
-	WebFetch    bool   `json:"web_fetch"`
-	Browser     bool   `json:"browser"`
-	ExecSandbox string `json:"exec_sandbox"`
+	RestrictToWorkspace bool          `json:"restrict_to_workspace"`
+	AllowedPaths        []AllowedPath `json:"allowed_paths"`
+	Exec                bool          `json:"exec"`
+	WebFetch            bool          `json:"web_fetch"`
+	Browser             bool          `json:"browser"`
+	ExecSandbox         string        `json:"exec_sandbox"`
 	// ImageGeneration is the generate_image tool's setting; its
 	// provider's key stays in providers.<provider>.apiKey.
 	ImageGeneration ImageGenerationSettings `json:"image_generation"`
@@ -154,11 +163,13 @@ type SettingsPatch struct {
 
 // ToolSettingsPatch changes ToolSettings.
 type ToolSettingsPatch struct {
-	Exec            *bool                 `json:"exec"`
-	WebFetch        *bool                 `json:"web_fetch"`
-	Browser         *bool                 `json:"browser"`
-	ExecSandbox     *string               `json:"exec_sandbox"`
-	ImageGeneration *ImageGenerationPatch `json:"image_generation"`
+	RestrictToWorkspace *bool                 `json:"restrict_to_workspace"`
+	AllowedPaths        *[]AllowedPath        `json:"allowed_paths"`
+	Exec                *bool                 `json:"exec"`
+	WebFetch            *bool                 `json:"web_fetch"`
+	Browser             *bool                 `json:"browser"`
+	ExecSandbox         *string               `json:"exec_sandbox"`
+	ImageGeneration     *ImageGenerationPatch `json:"image_generation"`
 	// SSRFWhitelist, when set, replaces the whole list; an empty list
 	// clears it.
 	SSRFWhitelist    *[]string       `json:"ssrf_whitelist"`
@@ -196,9 +207,12 @@ var patchSchema = map[string]any{
 	"model":          nil,
 	"provider":       nil,
 	"fallbackModels": []any{map[string]any{"provider": nil, "model": nil}},
-	"tools": map[string]any{"exec": nil, "web_fetch": nil, "browser": nil, "exec_sandbox": nil, "image_generation": map[string]any{
-		"enabled": nil, "provider": nil, "model": nil, "default_aspect_ratio": nil, "default_image_size": nil, "max_images_per_turn": nil,
-	}, "ssrf_whitelist": []any{nil}, "web_search": map[string]any{"provider": nil, "base_url": nil, "max_results": nil, "timeout": nil},
+	"tools": map[string]any{
+		"restrict_to_workspace": nil,
+		"allowed_paths":         []any{map[string]any{"path": nil, "mode": nil}},
+		"exec":                  nil, "web_fetch": nil, "browser": nil, "exec_sandbox": nil, "image_generation": map[string]any{
+			"enabled": nil, "provider": nil, "model": nil, "default_aspect_ratio": nil, "default_image_size": nil, "max_images_per_turn": nil,
+		}, "ssrf_whitelist": []any{nil}, "web_search": map[string]any{"provider": nil, "base_url": nil, "max_results": nil, "timeout": nil},
 		"web_fetch_provider": nil},
 	"channels": map[string]any{"*": map[string]any{"enabled": nil}},
 }
@@ -330,6 +344,9 @@ func (c *Channel) updateSettings(w http.ResponseWriter, r *http.Request) {
 func fillSettings(v SettingsView) SettingsView {
 	if v.Settings.FallbackModels == nil {
 		v.Settings.FallbackModels = []FallbackModel{}
+	}
+	if v.Settings.Tools.AllowedPaths == nil {
+		v.Settings.Tools.AllowedPaths = []AllowedPath{}
 	}
 	if v.Settings.Tools.SSRFWhitelist == nil {
 		v.Settings.Tools.SSRFWhitelist = []string{}

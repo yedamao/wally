@@ -8,6 +8,8 @@ const saved: Settings = {
   provider: "auto",
   fallbackModels: [{ provider: "openai", model: "gpt-4o" }],
   tools: {
+    restrict_to_workspace: true,
+    allowed_paths: [],
     exec: true,
     web_fetch: true,
     browser: false,
@@ -92,6 +94,27 @@ test("the SSRF whitelist is patched as a whole list, trimmed, without blank line
   assert.deepEqual(diffSettings(saved, draft), { tools: { ssrf_whitelist: [] } });
   assert.deepEqual(diffSettings({ ...saved, tools: { ...saved.tools, ssrf_whitelist: null } }, draft), {});
   assert.deepEqual(whitelistLines(null), []);
+});
+
+test("restrict_to_workspace and allowed_paths are patched trimmed without blank rows", () => {
+  const draft = clone(saved);
+  draft.tools.allowed_paths = [{ path: "   ", mode: "ro" }];
+  assert.deepEqual(diffSettings(saved, draft), {});
+  draft.tools.restrict_to_workspace = false;
+  draft.tools.allowed_paths = [
+    { path: " ~/Library/Mobile Documents/health ", mode: "ro" },
+    { path: "", mode: "rw" },
+    { path: "/tmp/vault", mode: "rw" },
+  ];
+  assert.deepEqual(diffSettings(saved, draft), {
+    tools: {
+      restrict_to_workspace: false,
+      allowed_paths: [
+        { path: "~/Library/Mobile Documents/health", mode: "ro" },
+        { path: "/tmp/vault", mode: "rw" },
+      ],
+    },
+  });
 });
 
 test("savedText names the settings applied at once", () => {

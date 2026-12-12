@@ -16,6 +16,7 @@ import (
 	"github.com/yedamao/wally/internal/fsutil"
 	"github.com/yedamao/wally/internal/memory"
 	"github.com/yedamao/wally/internal/providers"
+	"github.com/yedamao/wally/internal/security"
 )
 
 // BootstrapFiles returns the workspace files added to the system prompt, in
@@ -98,8 +99,9 @@ func formatHint(channel string) string {
 // turn. It ports the parts of nanobot/agent/context.py that phase 1 needs:
 // identity, workspace bootstrap files and tool guidance.
 type ContextBuilder struct {
-	workspace string
-	now       func() time.Time
+	workspace    string
+	allowedPaths []security.AllowedPath
+	now          func() time.Time
 	// skills returns the skills section (see WithSkills).
 	skills func() string
 }
@@ -107,6 +109,13 @@ type ContextBuilder struct {
 // NewContextBuilder returns a builder for the given absolute workspace.
 func NewContextBuilder(workspace string) *ContextBuilder {
 	return &ContextBuilder{workspace: workspace, now: time.Now}
+}
+
+// WithAllowedPaths records additional directories accessible outside the
+// workspace so the model knows where it can read or write. It returns b.
+func (b *ContextBuilder) WithAllowedPaths(paths []security.AllowedPath) *ContextBuilder {
+	b.allowedPaths = append([]security.AllowedPath(nil), paths...)
+	return b
 }
 
 // WithSkills sets the source of the skills section, called for every
@@ -173,6 +182,18 @@ func (b *ContextBuilder) identity(channel string) string {
 		channel = "unknown"
 	}
 	s := fmt.Sprintf(identityTemplate, now, platform, channel, b.workspace)
+	if len(b.allowedPaths) > 0 {
+		var ap strings.Builder
+		ap.WriteString("\n\n## Additional Allowed Paths")
+		for _, p := range b.allowedPaths {
+			mode := "read-write"
+			if p.ReadOnly {
+				mode = "read-only"
+			}
+			fmt.Fprintf(&ap, "\n- %s (%s)", p.Root, mode)
+		}
+		s += ap.String()
+	}
 	if hint := formatHint(channel); hint != "" {
 		s += "\n\n" + hint
 	}

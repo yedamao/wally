@@ -121,6 +121,11 @@ func (a *app) load(f *commonFlags, opts loadOptions) (*setup, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, ap := range cfg.Tools.AllowedPaths {
+		if err := ws.AddAllowedPath(ap.Path, ap.EffectiveMode() == "ro"); err != nil {
+			return nil, fmt.Errorf("tools.allowedPaths: %w", err)
+		}
+	}
 	level := opts.level
 	if f.verbose {
 		level = slog.LevelDebug
@@ -408,7 +413,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		Provider:           provider,
 		Tools:              reg,
 		Sessions:           sessions,
-		Context:            agent.NewContextBuilder(ws.Root).WithSkills(rt.skills.Summary),
+		Context:            agent.NewContextBuilder(ws.Root).WithAllowedPaths(ws.AllowedPaths).WithSkills(rt.skills.Summary),
 		MaxIterations:      d.MaxToolIterations,
 		MaxTokens:          d.MaxTokens,
 		Temperature:        &d.Temperature,
@@ -448,6 +453,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		Provider:      provider,
 		Tools:         reg,
 		Workspace:     ws.Root,
+		AllowedPaths:  ws.AllowedPaths,
 		MaxIterations: subIter,
 		MaxTokens:     d.MaxTokens,
 		Temperature:   &d.Temperature,
