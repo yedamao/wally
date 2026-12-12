@@ -31,6 +31,8 @@ func RegisterAll(r *tools.Registry, cfg Config) error {
 		NewWriteFile(cfg.Workspace),
 		NewEditFile(cfg.Workspace),
 		NewListDir(cfg.Workspace),
+		NewFindFiles(cfg.Workspace),
+		NewSearchFiles(cfg.Workspace),
 	}
 	if !cfg.Exec.Disabled {
 		e, err := NewExec(cfg.Workspace, cfg.Exec)

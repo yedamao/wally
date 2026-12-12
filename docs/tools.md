@@ -1,14 +1,29 @@
 # Tools & MCP
 
 Wally includes built-in tools for files (`read_file`, `write_file`,
-`edit_file`, `list_dir`), shell commands (`exec`), web access (`web_fetch`,
+`edit_file`, `list_dir`, `find_files`, `search_files`), shell commands (`exec`), web access (`web_fetch`,
 `web_search`), memory recall (`memory_recall`), background subagents (`spawn`),
 scheduled jobs (`cron`), outbound messaging (`message`), opt-in browser
 automation (`browser`), opt-in image generation (`generate_image`), and any
 tools exposed by configured [MCP](https://modelcontextprotocol.io) servers.
 
 For `memory_recall`, `spawn`, and `cron`, see [Memory, Subagents & Automation](memory-and-automation.md).
-For OS sandboxing and SSRF rules, see [Security & Architecture](security-and-architecture.md).
+For OS sandboxing, `allowedPaths`, and SSRF rules, see [Security & Architecture](security-and-architecture.md).
+
+## File Search (`find_files` & `search_files`)
+
+Both tools are read-only, run through `os.Root` containment (respecting
+`restrictToWorkspace` and `tools.allowedPaths`, including `"ro"` mounts), skip
+binary files, symlinks, `.git`, `node_modules`, and hidden files by default,
+and work even when `exec` is disabled:
+
+- **`find_files`** — recursive glob search (`*`, `?`, `**`, `[abc]`), with
+  optional `path`, `ignore_case`, `include_hidden`, and `max_results` (default
+  100, max 500).
+- **`search_files`** — regex or `literal: true` text search returning
+  `file:line: content` matches, with optional `path` (file or directory),
+  `glob` filter, `ignore_case`, `context_lines` (0–5), `include_hidden`, and
+  `max_results` (default 50, max 200).
 
 ## Web Search & Fetch
 
