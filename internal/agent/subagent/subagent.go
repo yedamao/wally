@@ -235,7 +235,7 @@ func (m *Manager) Spawn(req SpawnRequest) (Task, error) {
 	}
 	m.seq++
 	id := fmt.Sprintf("sub-%d", m.seq)
-	taskCtx, cancel := context.WithTimeout(m.baseCtx, m.taskTimeout)
+	cancelCtx, cancel := context.WithCancel(m.baseCtx)
 	t := Task{
 		ID:         id,
 		Label:      label,
@@ -256,13 +256,37 @@ func (m *Manager) Spawn(req SpawnRequest) (Task, error) {
 	m.mu.Unlock()
 
 	m.log.Info("subagent: spawned", "id", id, "label", label, "session", req.SessionKey)
-	go m.run(taskCtx, entry)
+	go m.run(cancelCtx, entry)
 	return t, nil
 }
 
-func (m *Manager) run(ctx context.Context, entry *taskEntry) {
+func (m *Manager) run(cancelCtx context.Context, entry *taskEntry) {
 	defer m.wg.Done()
 	defer entry.cancel()
+
+	tags := []string{"subagent"}
+	if entry.task.Channel != "" {
+		tags = append(tags, entry.task.Channel)
+	}
+	traceMeta := map[string]any{
+		"subagent_id": entry.task.ID,
+		"label":       entry.task.Label,
+	}
+	if entry.task.Channel != "" {
+		traceMeta["channel"] = entry.task.Channel
+	}
+	if entry.task.ChatID != "" {
+		traceMeta["chat_id"] = entry.task.ChatID
+	}
+	traceCtx, rootSpan := m.tracer.StartTrace(cancelCtx, langfuse.TraceOptions{
+		Name:            "wally.subagent",
+		ObservationType: langfuse.TypeAgent,
+		SessionID:       entry.task.SessionKey,
+		Input:           entry.task.Prompt,
+		Tags:            tags,
+		Metadata:        traceMeta,
+	})
+	defer rootSpan.End()
 
 	var reg *tools.Registry
 	if m.tools != nil {
@@ -271,7 +295,8 @@ func (m *Manager) run(ctx context.Context, entry *taskEntry) {
 
 	// Attach a Turn so tools like memory_recall("current") know the
 	// originating chat, while excludedTools prevents cron/message/spawn.
-	runCtx := ctx
+	runCtx, runCancel := context.WithTimeout(traceCtx, m.taskTimeout)
+	defer runCancel()
 	if entry.task.SessionKey != "" {
 		runCtx = tools.WithTurn(runCtx, tools.Turn{
 			Channel:    entry.task.Channel,
@@ -300,11 +325,14 @@ func (m *Manager) run(ctx context.Context, entry *taskEntry) {
 
 	// If the wall-clock timeout fired after the subagent already gathered
 	// tool results (and the manager was not closed or the task canceled),
-	// make one quick no-tool wrap-up call to salvage the partial findings.
-	if err != nil && errors.Is(err, context.DeadlineExceeded) && m.baseCtx.Err() == nil && !m.isCanceled(entry) {
-		if wrapped, ok := m.wrapUpOnTimeout(res, reg); ok {
+	// make one quick no-tool wrap-up call under the same Langfuse trace
+	// to salvage the partial findings.
+	wrappedUp := false
+	if err != nil && errors.Is(err, context.DeadlineExceeded) && traceCtx.Err() == nil && !m.isCanceled(entry) {
+		if wrapped, ok := m.wrapUpOnTimeout(traceCtx, res, reg); ok {
 			res.FinalContent = wrapped
 			err = nil
+			wrappedUp = true
 		}
 	}
 
@@ -349,6 +377,21 @@ func (m *Manager) run(ctx context.Context, entry *taskEntry) {
 	meta := maps.Clone(entry.meta)
 	m.pruneLocked()
 	m.mu.Unlock()
+
+	rootSpan.SetMetadata("status", snap.Status)
+	rootSpan.SetMetadata("iterations", snap.Iterations)
+	if wrappedUp {
+		rootSpan.SetMetadata("timeout_wrap_up", true)
+	}
+	switch snap.Status {
+	case StatusCompleted:
+		rootSpan.SetOutput(snap.Result)
+	case StatusFailed:
+		rootSpan.RecordError(errors.New(snap.Error))
+	case StatusCanceled:
+		rootSpan.SetLevel(langfuse.LevelWarning, "canceled")
+	}
+	rootSpan.End()
 
 	m.log.Info("subagent: finished", "id", snap.ID, "status", snap.Status, "iterations", snap.Iterations)
 
@@ -508,7 +551,7 @@ func (m *Manager) isCanceled(entry *taskEntry) bool {
 // wrapUpOnTimeout makes a single ToolChoiceNone synthesis request when a
 // subagent hits TaskTimeout after already collecting tool results, so
 // partial work is delivered instead of discarded.
-func (m *Manager) wrapUpOnTimeout(res *agent.RunResult, reg *tools.Registry) (string, bool) {
+func (m *Manager) wrapUpOnTimeout(traceCtx context.Context, res *agent.RunResult, reg *tools.Registry) (string, bool) {
 	if res == nil || len(res.NewMessages()) == 0 {
 		return "", false
 	}
@@ -528,7 +571,7 @@ func (m *Manager) wrapUpOnTimeout(res *agent.RunResult, reg *tools.Registry) (st
 			defs = append(defs, providers.ToolDef{Name: d.Name, Description: d.Description, Parameters: d.Parameters})
 		}
 	}
-	wrapCtx, cancel := context.WithTimeout(m.baseCtx, wrapUpTimeout)
+	wrapCtx, cancel := context.WithTimeout(traceCtx, wrapUpTimeout)
 	defer cancel()
 	resp, err := m.provider.Chat(wrapCtx, providers.ChatRequest{
 		Model:       m.model,
