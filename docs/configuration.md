@@ -135,7 +135,7 @@ What is traced:
 - **Agent turns (`wally.turn`):** root `agent` span with `sessionId`, `userId`, channel tag, user input, final reply, iteration count, and stop reason.
 - **LLM generations (`<provider>.chat`):** child `generation` spans for primary and fallback calls, resolved model name, parameters, messages (raw base64 image blobs omitted), response/tool calls, token `usageDetails`, errors, and streaming TTFT (`completion_start_time`).
 - **Tool executions (`<tool_name>`):** child `tool` spans with arguments, output, and `ERROR` level on failure.
-- **Memory & background jobs:** `/compact` (`wally.compact`), auto-consolidation (`consolidate`), Dream (`wally.dream`), and heartbeat (`wally.heartbeat` with nested turn and `heartbeat.evaluate` spans).
+- **Memory & background jobs:** `/compact` (`wally.compact`), auto-consolidation (`consolidate`), Dream (`wally.dream`), heartbeat (`wally.heartbeat` with nested turn and `heartbeat.evaluate` spans), and background subagents (`wally.subagent` with nested LLM/tool spans and the originating `sessionId`).
 
 Spans are batched asynchronously and flushed automatically on exit (`agent`,
 `dream`, `cron run`) and graceful shutdown (`gateway`, `serve`). `wally status`
