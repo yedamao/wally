@@ -18,7 +18,7 @@ func TestReadOnlyFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{
-		"read_file": true, "list_dir": true, "web_fetch": true,
+		"read_file": true, "list_dir": true, "find_files": true, "search_files": true, "web_fetch": true,
 		"write_file": false, "edit_file": false, "exec": false,
 	}
 	for name, ro := range want {
@@ -42,11 +42,11 @@ func TestRegisterAll(t *testing.T) {
 		want []string
 	}{
 		{"all", func(c Config) Config { return c },
-			[]string{"edit_file", "exec", "list_dir", "read_file", "web_fetch", "write_file"}},
+			[]string{"edit_file", "exec", "find_files", "list_dir", "read_file", "search_files", "web_fetch", "write_file"}},
 		{"no exec or web", func(c Config) Config {
 			c.Exec.Disabled, c.Web.Disabled = true, true
 			return c
-		}, []string{"edit_file", "list_dir", "read_file", "write_file"}},
+		}, []string{"edit_file", "find_files", "list_dir", "read_file", "search_files", "write_file"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -83,6 +83,8 @@ func TestRegistryRoundTrip(t *testing.T) {
 		{"edit_file", `{"path":"notes/todo.md","old_string":"call bob","new_string":"call alice"}`, "replaced 1"},
 		{"read_file", `{"path":"notes/todo.md","limit":"1"}`, "1| - buy milk"},
 		{"list_dir", `{"path":"notes"}`, "todo.md"},
+		{"find_files", `{"pattern":"*.md"}`, "notes/todo.md"},
+		{"search_files", `{"query":"alice"}`, "notes/todo.md:2: - call alice"},
 		{"exec", `{"command":"grep -c alice notes/todo.md"}`, "1\nExit code: 0"},
 	}
 	for _, s := range steps {
