@@ -13,21 +13,26 @@ import (
 	"github.com/yedamao/wally/internal/session"
 )
 
-// fakeProvider returns resp (or err) and records requests.
+// fakeProvider returns resp (or resps in sequence, or err) and records requests.
 type fakeProvider struct {
-	mu   sync.Mutex
-	resp *providers.ChatResponse
-	err  error
-	reqs []providers.ChatRequest
+	mu    sync.Mutex
+	resp  *providers.ChatResponse
+	resps []*providers.ChatResponse
+	err   error
+	reqs  []providers.ChatRequest
 }
 
 func (f *fakeProvider) Name() string { return "fake" }
 func (f *fakeProvider) Chat(_ context.Context, req providers.ChatRequest) (*providers.ChatResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	idx := len(f.reqs)
 	f.reqs = append(f.reqs, req)
 	if f.err != nil {
 		return nil, f.err
+	}
+	if idx < len(f.resps) {
+		return f.resps[idx], nil
 	}
 	return f.resp, nil
 }
@@ -184,6 +189,36 @@ func TestConsolidateWritesHistoryThenCommits(t *testing.T) {
 	}
 	if strings.Contains(in, "u2") {
 		t.Error("summarizer saw messages after the boundary")
+	}
+}
+
+func TestConsolidateRetriesCompactOnTruncation(t *testing.T) {
+	p := &fakeProvider{
+		resps: []*providers.ChatResponse{
+			{Content: "- partial truncated output", FinishReason: providers.FinishLength},
+			summaryResp("- [durable] compressed checkpoint"),
+		},
+	}
+	c, store := newTestConsolidator(t, p, Config{SummaryMaxTokens: 2048})
+	s := turns(3)
+	res, err := c.Consolidate(context.Background(), s, 4)
+	if err != nil {
+		t.Fatalf("Consolidate retry failed: %v", err)
+	}
+	if len(p.reqs) != 2 {
+		t.Fatalf("provider calls = %d, want 2", len(p.reqs))
+	}
+	if p.reqs[0].MaxTokens != 2048 || p.reqs[1].MaxTokens != 4096 {
+		t.Errorf("maxTokens = [%d, %d], want [2048, 4096]", p.reqs[0].MaxTokens, p.reqs[1].MaxTokens)
+	}
+	if !strings.Contains(p.reqs[1].Messages[0].Content, "Compress aggressively") {
+		t.Errorf("retry system prompt missing compact instruction:\n%s", p.reqs[1].Messages[0].Content)
+	}
+	if res.Summary != "- [durable] compressed checkpoint" || s.LastConsolidated != 4 {
+		t.Errorf("result = %+v, marker = %d", res, s.LastConsolidated)
+	}
+	if entries, err := store.Entries(); err != nil || len(entries) != 1 {
+		t.Errorf("history entries = %+v, %v", entries, err)
 	}
 }
 
