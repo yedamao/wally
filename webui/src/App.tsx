@@ -11,6 +11,7 @@ import { useT, type MessageKey, type T } from "./i18n";
 import { AppearancePage } from "./AppearancePage";
 import { Login } from "./Login";
 import { MCPPage } from "./MCPPage";
+import { MemoryPage } from "./MemoryPage";
 import { MessageList } from "./MessageList";
 import { ModelsPage } from "./ModelsPage";
 import { ProvidersPage } from "./ProvidersPage";
@@ -22,7 +23,7 @@ import { ToolsPage } from "./ToolsPage";
 import { useChat, type Connection } from "./useChat";
 
 type Gate = "checking" | "sign-in" | "ready";
-type SettingsView = "status" | "channels" | "cron" | "models" | "providers" | "skills" | "tools" | "mcp" | "appearance";
+type SettingsView = "status" | "channels" | "cron" | "models" | "providers" | "skills" | "memory" | "tools" | "mcp" | "appearance";
 type View = "chat" | SettingsView;
 
 // The settings shell's nav: groups of pages, each with its icon.
@@ -37,6 +38,7 @@ const NAV: { group: MessageKey; items: { id: SettingsView; label: MessageKey; ic
       { id: "models", label: "nav.models", icon: "sparkle" },
       { id: "providers", label: "nav.providers", icon: "cloud" },
       { id: "skills", label: "nav.skills", icon: "book" },
+      { id: "memory", label: "nav.memory", icon: "search" },
     ],
   },
   {
@@ -434,6 +436,7 @@ function SettingsShell({ view, conn, onGo }: { view: SettingsView; conn: Connect
         {view === "models" && <ModelsPage />}
         {view === "providers" && <ProvidersPage />}
         {view === "skills" && <SkillsPage />}
+        {view === "memory" && <MemoryPage />}
         {view === "tools" && <ToolsPage />}
         {view === "mcp" && <MCPPage />}
         {view === "appearance" && <AppearancePage />}

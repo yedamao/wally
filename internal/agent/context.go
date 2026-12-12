@@ -73,6 +73,7 @@ const toolGuidance = `# Tool Usage Notes
 - Ask for confirmation before irreversible or destructive actions, or for clarification when essential information is missing.
 - Wait for tool results before writing the final answer, and never claim a step succeeded unless its tool result shows it.
 - Prefer read_file, list_dir and edit_file over shell equivalents (cat, ls, sed); use edit_file for small changes and write_file for new files or full rewrites.
+- Use memory_recall when the user asks about past conversations, earlier decisions, preferences, or saved details not visible in the current context.
 - The exec tool runs in the workspace with a timeout. Some dangerous commands are blocked; do not try to work around a block.
 - If a tool returns an error, read it, adjust and retry, or explain the problem to the user.`
 

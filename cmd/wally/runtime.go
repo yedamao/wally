@@ -216,6 +216,9 @@ type agentRuntime struct {
 	// agent's prompt summarizes the enabled ones. Changes are not saved
 	// until the gateway sets its persist function.
 	skills *skills.Manager
+	// recall searches past sessions, history.jsonl and workspace memory
+	// files, and backs the WebUI's /ui/memory endpoints.
+	recall *memory.Recaller
 }
 
 // runCronJob runs one cron job: the Dream or heartbeat system job, or an
@@ -363,11 +366,12 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 	}
 
 	d := cfg.Agents.Defaults
+	memStore := memory.NewStore(ws.Root)
 	var consolidator *memory.Consolidator
 	if d.Consolidation.Enable {
 		consolidator, err = memory.NewConsolidator(memory.Config{
 			Provider:            provider,
-			Store:               memory.NewStore(ws.Root),
+			Store:               memStore,
 			Temperature:         &d.Temperature,
 			ContextWindowTokens: d.ContextWindowTokens,
 			ReplyMaxTokens:      d.MaxTokens,
@@ -385,6 +389,11 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		return nil, err
 	}
 	sessions := session.NewManager(store)
+	rt.recall = memory.NewRecaller(ws.Root, memStore, sessions)
+	if err := reg.Register(memory.NewRecallTool(rt.recall)); err != nil {
+		sessions.Close()
+		return nil, err
+	}
 	rt.skills = skills.NewManager(ws.Root, d.DisabledSkills)
 	loop, err := agent.NewLoop(agent.LoopConfig{
 		Bus:                opts.bus,

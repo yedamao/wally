@@ -26,14 +26,15 @@ type hintFormat struct {
 // hintFormats covers the built-in tools, after nanobot's
 // utils/tool_hints.py.
 var hintFormats = map[string]hintFormat{
-	"read_file":  {keys: []string{"path", "file_path"}, prefix: "read ", path: true},
-	"write_file": {keys: []string{"path", "file_path"}, prefix: "write ", path: true},
-	"edit_file":  {keys: []string{"path", "file_path"}, prefix: "edit ", path: true},
-	"list_dir":   {keys: []string{"path"}, prefix: "ls ", path: true},
-	"exec":       {keys: []string{"command"}, prefix: "$ "},
-	"web_fetch":  {keys: []string{"url"}, prefix: "fetch "},
-	"browser":    {keys: []string{"url", "action"}, prefix: "browser "},
-	"web_search": {keys: []string{"query"}, prefix: `search "`, suffix: `"`},
+	"read_file":     {keys: []string{"path", "file_path"}, prefix: "read ", path: true},
+	"write_file":    {keys: []string{"path", "file_path"}, prefix: "write ", path: true},
+	"edit_file":     {keys: []string{"path", "file_path"}, prefix: "edit ", path: true},
+	"list_dir":      {keys: []string{"path"}, prefix: "ls ", path: true},
+	"exec":          {keys: []string{"command"}, prefix: "$ "},
+	"web_fetch":     {keys: []string{"url"}, prefix: "fetch "},
+	"browser":       {keys: []string{"url", "action"}, prefix: "browser "},
+	"web_search":    {keys: []string{"query"}, prefix: `search "`, suffix: `"`},
+	"memory_recall": {keys: []string{"query"}, prefix: `recall "`, suffix: `"`},
 }
 
 // ToolHint returns a short, human-readable description of call, such as

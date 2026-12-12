@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"sync"
 )
@@ -79,6 +80,16 @@ func (m *Manager) Delete(key string) error {
 
 // List returns the stored sessions, most recently updated first.
 func (m *Manager) List() ([]Info, error) { return m.store.List() }
+
+// Search searches stored session messages for opts.Query. Stores that
+// implement Searcher (such as SQLiteStore) run an indexed full-text
+// search; other stores fall back to scanning stored sessions.
+func (m *Manager) Search(ctx context.Context, opts SearchOptions) ([]SearchHit, error) {
+	if s, ok := m.store.(Searcher); ok {
+		return s.Search(ctx, opts)
+	}
+	return searchStoreFallback(ctx, m.store, opts)
+}
 
 // Close closes the underlying store.
 func (m *Manager) Close() error { return m.store.Close() }

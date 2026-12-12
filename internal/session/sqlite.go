@@ -122,7 +122,58 @@ func sqliteDSN(path string) string {
 // sqliteMigrations returns the schema upgrades: entry i upgrades version
 // i to i+1. Released entries must never change; append new ones.
 func sqliteMigrations() []func(*sql.Tx) error {
-	return []func(*sql.Tx) error{migrateSQLiteV1}
+	return []func(*sql.Tx) error{migrateSQLiteV1, migrateSQLiteV2}
+}
+
+func migrateSQLiteV2(tx *sql.Tx) error {
+	if _, err := tx.Exec(`CREATE VIRTUAL TABLE messages_fts USING fts5(
+		session_key UNINDEXED,
+		position UNINDEXED,
+		role UNINDEXED,
+		content,
+		tokenize = 'unicode61'
+	)`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT session_key, position, record FROM messages`)
+	if err != nil {
+		return err
+	}
+	type msgRow struct {
+		key, record string
+		pos         int
+	}
+	var existing []msgRow
+	for rows.Next() {
+		var r msgRow
+		if err := rows.Scan(&r.key, &r.pos, &r.record); err != nil {
+			rows.Close()
+			return err
+		}
+		existing = append(existing, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(existing) == 0 {
+		return nil
+	}
+	stmt, err := tx.Prepare(`INSERT INTO messages_fts (session_key, position, role, content) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range existing {
+		var m providers.Message
+		if json.Unmarshal([]byte(r.record), &m) != nil || !indexableMessage(m) {
+			continue
+		}
+		if _, err := stmt.Exec(r.key, r.pos, string(m.Role), normalizeForFTS(m.Content)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func migrateSQLiteV1(tx *sql.Tx) error {
@@ -457,6 +508,30 @@ func saveTx(tx *sql.Tx, sess *Session) (int64, error) {
 		return 0, err
 	}
 
+	var oldRecords map[int]string
+	if next > 1 {
+		rows, err := tx.Query(`SELECT position, record FROM messages WHERE session_key = ?`, sess.Key)
+		if err != nil {
+			return 0, err
+		}
+		oldRecords = map[int]string{}
+		for rows.Next() {
+			var (
+				p   int
+				rec string
+			)
+			if err := rows.Scan(&p, &rec); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			oldRecords[p] = rec
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+	}
+
 	stmt, err := tx.Prepare(`INSERT INTO messages (session_key, position, record) VALUES (?, ?, ?)
 		ON CONFLICT (session_key, position) DO UPDATE SET record = excluded.record
 		WHERE messages.record != excluded.record`)
@@ -472,14 +547,83 @@ func saveTx(tx *sql.Tx, sess *Session) (int64, error) {
 	if _, err := tx.Exec(`DELETE FROM messages WHERE session_key = ? AND position >= ?`, sess.Key, len(records)); err != nil {
 		return 0, err
 	}
+	if err := syncMessagesFTS(tx, sess.Key, sess.Messages, records, oldRecords); err != nil {
+		return 0, err
+	}
 	return next, nil
+}
+
+// syncMessagesFTS updates messages_fts inside tx for positions added,
+// changed or removed since oldRecords.
+func syncMessagesFTS(tx *sql.Tx, key string, msgs []providers.Message, records []string, oldRecords map[int]string) error {
+	var delStmt, insStmt *sql.Stmt
+	defer func() {
+		if delStmt != nil {
+			delStmt.Close()
+		}
+		if insStmt != nil {
+			insStmt.Close()
+		}
+	}()
+	for i, r := range records {
+		oldRec, existed := oldRecords[i]
+		if existed && oldRec == r {
+			continue
+		}
+		if existed {
+			if delStmt == nil {
+				var err error
+				delStmt, err = tx.Prepare(`DELETE FROM messages_fts WHERE session_key = ? AND position = ?`)
+				if err != nil {
+					return err
+				}
+			}
+			if _, err := delStmt.Exec(key, i); err != nil {
+				return err
+			}
+		}
+		if indexableMessage(msgs[i]) {
+			if insStmt == nil {
+				var err error
+				insStmt, err = tx.Prepare(`INSERT INTO messages_fts (session_key, position, role, content) VALUES (?, ?, ?, ?)`)
+				if err != nil {
+					return err
+				}
+			}
+			if _, err := insStmt.Exec(key, i, string(msgs[i].Role), normalizeForFTS(msgs[i].Content)); err != nil {
+				return err
+			}
+		}
+	}
+	if len(oldRecords) > 0 {
+		for p := range oldRecords {
+			if p >= len(records) {
+				if _, err := tx.Exec(`DELETE FROM messages_fts WHERE session_key = ? AND position >= ?`, key, len(records)); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // Delete removes the session and its messages. Deleting a missing session
 // is not an error. A Session loaded before the delete can no longer be
 // saved (ErrSessionConflict).
 func (s *SQLiteStore) Delete(key string) error {
-	if _, err := s.db.Exec(`DELETE FROM sessions WHERE key = ?`, key); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("delete session %q: %w", key, err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE session_key = ?`, key); err != nil {
+		return fmt.Errorf("delete session %q: %w", key, err)
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE key = ?`, key); err != nil {
+		return fmt.Errorf("delete session %q: %w", key, err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("delete session %q: %w", key, err)
 	}
 	return nil

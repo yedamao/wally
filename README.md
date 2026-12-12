@@ -21,7 +21,8 @@ official MCP Go SDK, a WebSocket library (`coder/websocket`),
 - Agent: model/tool loop with an iteration cap, concurrent read-only tools,
   and recovery from truncated or empty responses.
 - Tools: `read_file`, `write_file`, `edit_file`, `list_dir`, `exec`,
-  `web_fetch`, `web_search` (opt-in; DeepSeek Search API, see
+  `memory_recall` (full-text search across SQLite sessions, `memory/history.jsonl`,
+  and workspace memory/profile files), `web_fetch`, `web_search` (opt-in; DeepSeek Search API, see
   [Web search](#web-search-deepseek)), `message` (send a message with
   workspace files or http(s) URLs attached), `generate_image` (opt-in; OpenRouter or OpenAI images
   saved to the workspace, see [docs/image-generation.md](docs/image-generation.md)).
@@ -70,7 +71,8 @@ official MCP Go SDK, a WebSocket library (`coder/websocket`),
   streams replies (and thinking), media upload/preview, status/settings,
   plus **Cron** (list/run/create/edit/enable/remove; system jobs protected),
   **Channels** (with pairing approve/deny/revoke), **Skills**
-  (enable/disable, install bundled, delete) and **MCP** (list with live
+  (enable/disable, install bundled, delete), **Memory** (full-text recall
+  search, curated file editor, Dream history), and **MCP** (list with live
   state, add stdio/HTTP, enable/disable, remove; restart to apply),
   **Models** and **Providers** (set/clear API keys, never shown back;
   edit endpoints) pages.
@@ -286,6 +288,29 @@ or a timer instead.
 
 Runs that overlap are refused, and history appends from a running agent
 are safe while Dream trims the file.
+
+### Memory recall
+
+The read-only `memory_recall` tool searches across three sources in one
+call (supporting both English and CJK queries):
+
+- **Past sessions (`sessions`):** full-text SQLite FTS5 search over all
+  stored user and assistant messages (including older turns consolidated
+  past `last_consolidated`), returning surrounding context messages.
+  Existing session databases are automatically upgraded and backfilled
+  on open.
+- **History archive (`history`):** searches consolidated summaries in
+  `memory/history.jsonl`.
+- **Workspace memory files (`files`):** searches markdown sections in
+  `memory/MEMORY.md`, `USER.md`, `SOUL.md`, `AGENTS.md`, `HEARTBEAT.md`,
+  `memory/*.md`, and `skills/*/SKILL.md`.
+
+Results can be filtered by `source` (`all`, `sessions`, `history`,
+`files`), `session_key` (or `"current"` for the active chat), `since`
+(`YYYY-MM-DD` or RFC 3339), and `limit`. The WebUI's **Memory** page
+(`#/memory`) exposes the same search alongside an editor for curated
+memory files (`MEMORY.md`, `USER.md`, `SOUL.md`, `HEARTBEAT.md`) and
+recent Dream history.
 
 ### Sending files (message tool)
 
