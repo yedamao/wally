@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/yedamao/wally/internal/bus"
+	"github.com/yedamao/wally/internal/langfuse"
 	"github.com/yedamao/wally/internal/memory"
 	"github.com/yedamao/wally/internal/providers"
 	"github.com/yedamao/wally/internal/session"
@@ -66,6 +67,9 @@ type LoopConfig struct {
 	Consolidator *memory.Consolidator
 	// Hooks observes every run; nil means none.
 	Hooks Hooks
+	// Tracer, when set, exports Langfuse traces for turns, tool calls, and
+	// history consolidation.
+	Tracer *langfuse.Tracer
 	// Logger defaults to discarding output.
 	Logger *slog.Logger
 }
@@ -379,7 +383,22 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 		}
 		return Reply{Content: newSessionText}, nil
 	case CommandCompact:
-		content, err := l.compact(ctx, sess)
+		compactCtx, span := l.cfg.Tracer.StartTrace(ctx, langfuse.TraceOptions{
+			Name:            "wally.compact",
+			ObservationType: langfuse.TypeChain,
+			SessionID:       key,
+			UserID:          msg.SenderID,
+			Input:           msg.Content,
+			Tags:            []string{msg.Channel, "compact"},
+			Metadata:        map[string]any{"channel": msg.Channel, "chat_id": msg.ChatID},
+		})
+		content, err := l.compact(compactCtx, sess)
+		if err != nil {
+			span.RecordError(err)
+		} else {
+			span.SetOutput(content)
+		}
+		span.End()
 		return Reply{Content: content}, err
 	case CommandHelp:
 		return Reply{Content: helpText}, nil
@@ -388,6 +407,24 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 		// there is none.
 		return Reply{Content: nothingToStopText}, nil
 	}
+
+	turnMeta := map[string]any{
+		"channel": msg.Channel,
+		"chat_id": msg.ChatID,
+	}
+	if len(msg.Media) > 0 {
+		turnMeta["media_count"] = len(msg.Media)
+	}
+	ctx, turnSpan := l.cfg.Tracer.StartTrace(ctx, langfuse.TraceOptions{
+		Name:            "wally.turn",
+		ObservationType: langfuse.TypeAgent,
+		SessionID:       key,
+		UserID:          msg.SenderID,
+		Input:           msg.Content,
+		Tags:            []string{msg.Channel},
+		Metadata:        turnMeta,
+	})
+	defer turnSpan.End()
 
 	l.consolidate(ctx, sess, msg)
 	ctx = tools.WithTurn(ctx, tools.Turn{Channel: msg.Channel, ChatID: msg.ChatID, SessionKey: key, Metadata: msg.Metadata})
@@ -404,9 +441,11 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 		MaxTokens:     l.cfg.MaxTokens,
 		Temperature:   l.cfg.Temperature,
 		Hooks:         joinHooks(l.cfg.Hooks, progress),
+		Tracer:        l.cfg.Tracer,
 		Stream:        progress != nil,
 	})
 	if err != nil {
+		turnSpan.RecordError(err)
 		return Reply{}, err
 	}
 
@@ -418,9 +457,14 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 		// The reply is still valid; the next turn retries the save.
 		l.log.Error("save session", "session", key, "error", err)
 	}
+	delivered := sent.Delivered(msg.Channel, msg.ChatID)
+	turnSpan.SetOutput(res.FinalContent)
+	turnSpan.SetMetadata("iterations", res.Iterations)
+	turnSpan.SetMetadata("stop_reason", res.StopReason)
+	turnSpan.SetMetadata("delivered", delivered)
 	l.log.Debug("agent turn done", "session", key, "iterations", res.Iterations, "stop", res.StopReason,
 		"input_tokens", res.Usage.InputTokens, "output_tokens", res.Usage.OutputTokens)
-	return Reply{Content: res.FinalContent, Usage: res.Usage, Delivered: sent.Delivered(msg.Channel, msg.ChatID)}, nil
+	return Reply{Content: res.FinalContent, Usage: res.Usage, Delivered: delivered}, nil
 }
 
 // consolidate summarizes the oldest unconsolidated messages of sess when
@@ -443,12 +487,20 @@ func (l *Loop) consolidate(ctx context.Context, sess *session.Session, msg bus.I
 	if !ok {
 		return
 	}
-	if _, err := c.Consolidate(ctx, sess, boundary); err != nil {
+	consCtx, span := l.cfg.Tracer.StartSpan(ctx, "consolidate", langfuse.TypeChain)
+	span.SetMetadata("boundary", boundary)
+	res, err := c.Consolidate(consCtx, sess, boundary)
+	if err != nil {
+		span.RecordError(err)
+		span.End()
 		if ctx.Err() == nil {
 			l.log.Warn(consolidationFailedLog, "session", sess.Key, "error", err)
 		}
 		return
 	}
+	span.SetMetadata("archived_messages", res.Archived)
+	span.SetOutput(res.Summary)
+	span.End()
 	l.saveConsolidated(sess)
 }
 

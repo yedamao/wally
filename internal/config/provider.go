@@ -124,6 +124,9 @@ type ProviderOptions struct {
 	// client with providers.DefaultRequestTimeout.
 	HTTPClient *http.Client
 	Retry      providers.RetryPolicy
+	// Wrap, when set, wraps each concrete provider (primary and every
+	// fallback) with its resolved target, for observability/tracing.
+	Wrap func(providers.Provider, Target) providers.Provider
 }
 
 // BuildProvider builds the primary provider from agents.defaults and wraps
@@ -153,8 +156,19 @@ func (c *Config) BuildProvider(opts ProviderOptions) (providers.Provider, Target
 
 func (c *Config) newProvider(t Target, opts ProviderOptions) providers.Provider {
 	maxTokens := c.Agents.Defaults.MaxTokens
+	var p providers.Provider
 	if t.Preset.Kind == KindAnthropic {
-		return providers.NewAnthropic(providers.AnthropicConfig{
+		p = providers.NewAnthropic(providers.AnthropicConfig{
+			APIKey:     t.APIKey,
+			BaseURL:    t.APIBase,
+			Model:      t.Model,
+			MaxTokens:  maxTokens,
+			HTTPClient: opts.HTTPClient,
+			Retry:      opts.Retry,
+		})
+	} else {
+		p = providers.NewOpenAI(providers.OpenAIConfig{
+			Name:       t.Preset.Name,
 			APIKey:     t.APIKey,
 			BaseURL:    t.APIBase,
 			Model:      t.Model,
@@ -163,13 +177,8 @@ func (c *Config) newProvider(t Target, opts ProviderOptions) providers.Provider 
 			Retry:      opts.Retry,
 		})
 	}
-	return providers.NewOpenAI(providers.OpenAIConfig{
-		Name:       t.Preset.Name,
-		APIKey:     t.APIKey,
-		BaseURL:    t.APIBase,
-		Model:      t.Model,
-		MaxTokens:  maxTokens,
-		HTTPClient: opts.HTTPClient,
-		Retry:      opts.Retry,
-	})
+	if opts.Wrap != nil {
+		return opts.Wrap(p, t)
+	}
+	return p
 }

@@ -12,7 +12,7 @@ import (
 // dream runs one Dream pass: it folds unprocessed history.jsonl entries
 // into the long-term memory files. The gateway also runs it on the
 // agents.defaults.dream schedule.
-func (a *app) dream(ctx context.Context, args []string) error {
+func (a *app) dream(ctx context.Context, args []string) (err error) {
 	fs := a.newFlagSet("dream", "dream [--config path] [--workspace dir] [--verbose]")
 	flags := addCommonFlags(fs)
 	if err := parse(fs, args); err != nil {
@@ -22,6 +22,7 @@ func (a *app) dream(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer s.closeInto(&err)
 	job, err := newDream(s, &toolHints{w: a.stderr})
 	if err != nil {
 		return err
@@ -56,6 +57,7 @@ func newDream(s *setup, hooks agent.Hooks) (*memory.Dream, error) {
 			MaxTokens:     d.MaxTokens,
 			Temperature:   &d.Temperature,
 			Hooks:         hooks,
+			Tracer:        s.tracer,
 		}),
 		BatchEntries:      d.Dream.BatchEntries,
 		MaxHistoryEntries: maxHistory,

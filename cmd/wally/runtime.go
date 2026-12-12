@@ -16,6 +16,7 @@ import (
 	"github.com/yedamao/wally/internal/cron"
 	"github.com/yedamao/wally/internal/heartbeat"
 	"github.com/yedamao/wally/internal/imagegen"
+	"github.com/yedamao/wally/internal/langfuse"
 	"github.com/yedamao/wally/internal/mcp"
 	"github.com/yedamao/wally/internal/memory"
 	"github.com/yedamao/wally/internal/providers"
@@ -52,17 +53,39 @@ type loadOptions struct {
 	configure func(*config.Config)
 }
 
+// langfuseCloseTimeout bounds flushing pending Langfuse spans on exit.
+const langfuseCloseTimeout = 5 * time.Second
+
 // setup is what every agent-running command needs.
 type setup struct {
 	cfg        *config.Config
 	configPath string
 	ws         *security.Workspace
 	provider   providers.Provider
+	tracer     *langfuse.Tracer
 	logger     *slog.Logger
 }
 
+// close flushes and closes the Langfuse tracer, if enabled.
+func (s *setup) close() error {
+	if s == nil || s.tracer == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), langfuseCloseTimeout)
+	defer cancel()
+	if err := s.tracer.Close(ctx); err != nil {
+		return fmt.Errorf("close langfuse tracer: %w", err)
+	}
+	return nil
+}
+
+// closeInto closes s and joins any error into *err, for defers.
+func (s *setup) closeInto(err *error) {
+	*err = errors.Join(*err, s.close())
+}
+
 // load reads the config (file, then environment, then flags), creates the
-// workspace and builds the provider and logger.
+// workspace and builds the provider, optional Langfuse tracer, and logger.
 func (a *app) load(f *commonFlags, opts loadOptions) (*setup, error) {
 	path, err := config.ResolvePath(f.config, a.getenv)
 	if err != nil {
@@ -97,21 +120,57 @@ func (a *app) load(f *commonFlags, opts loadOptions) (*setup, error) {
 	if err != nil {
 		return nil, err
 	}
-	var provider providers.Provider
-	if a.newProvider != nil {
-		provider, err = a.newProvider(cfg)
-	} else {
-		provider, _, err = cfg.BuildProvider(config.ProviderOptions{})
-	}
-	if err != nil {
-		return nil, err
-	}
 	level := opts.level
 	if f.verbose {
 		level = slog.LevelDebug
 	}
 	logger := slog.New(slog.NewTextHandler(a.stderr, &slog.HandlerOptions{Level: level}))
-	return &setup{cfg: cfg, configPath: path, ws: ws, provider: provider, logger: logger}, nil
+
+	var tracer *langfuse.Tracer
+	if cfg.Langfuse.Enabled {
+		release := cfg.Langfuse.Release
+		if release == "" {
+			release = version
+		}
+		tracer, err = langfuse.New(langfuse.Config{
+			Host:          cfg.Langfuse.Host,
+			PublicKey:     cfg.Langfuse.PublicKey,
+			SecretKey:     cfg.Langfuse.SecretKey,
+			Environment:   cfg.Langfuse.Environment,
+			Release:       release,
+			FlushInterval: cfg.Langfuse.FlushInterval(),
+			HTTPClient:    a.langfuseHTTPClient,
+			Logger:        logger,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var provider providers.Provider
+	if a.newProvider != nil {
+		provider, err = a.newProvider(cfg)
+		if err == nil && tracer != nil {
+			provider = langfuse.WrapProvider(tracer, provider, cfg.Agents.Defaults.Model, cfg.Agents.Defaults.MaxTokens)
+		}
+	} else {
+		var pOpts config.ProviderOptions
+		if tracer != nil {
+			pOpts.Wrap = func(p providers.Provider, t config.Target) providers.Provider {
+				return langfuse.WrapProvider(tracer, p, t.Model, cfg.Agents.Defaults.MaxTokens)
+			}
+		}
+		provider, _, err = cfg.BuildProvider(pOpts)
+	}
+	if err != nil {
+		if tracer != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_ = tracer.Close(ctx)
+			cancel()
+		}
+		return nil, err
+	}
+	return &setup{cfg: cfg, configPath: path, ws: ws, provider: provider, tracer: tracer, logger: logger}, nil
 }
 
 // runtimeOptions tune buildRuntime for a command.
@@ -214,11 +273,16 @@ func (rt *agentRuntime) syncDreamJob() (cron.Schedule, bool, error) {
 
 // buildRuntime wires the tools, sessions, MCP servers and agent loop.
 // Call close once the loop is done.
-func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (*agentRuntime, error) {
+func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntime, err error) {
 	s, err := a.load(f, opts.loadOptions)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = s.close()
+		}
+	}()
 	cfg, ws, provider, logger := s.cfg, s.ws, s.provider, s.logger
 	ssrf, err := security.NewPolicy(cfg.Tools.SSRFWhitelist)
 	if err != nil {
@@ -261,7 +325,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (*agentRuntime, 
 			return nil, err
 		}
 	}
-	rt := &agentRuntime{setup: s, ssrf: ssrf}
+	rt = &agentRuntime{setup: s, ssrf: ssrf}
 	rt.cron, err = cron.NewService(cron.ServiceConfig{Store: cron.NewStore(ws.Root), Run: rt.runCronJob, Logger: logger})
 	if err != nil {
 		return nil, err
@@ -334,6 +398,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (*agentRuntime, 
 		MaxHistoryMessages: d.MaxHistoryMessages,
 		Consolidator:       consolidator,
 		Hooks:              opts.hooks,
+		Tracer:             s.tracer,
 		Logger:             logger,
 	})
 	if err != nil {
@@ -377,6 +442,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (*agentRuntime, 
 			return loop.Record(ctx, key, msgs...)
 		},
 		Deliver: deliver,
+		Tracer:  s.tracer,
 		Logger:  logger,
 	})
 	return rt, nil
@@ -384,14 +450,15 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (*agentRuntime, 
 
 // close releases the runtime in reverse order of use: it waits for the
 // loop's turns and background work (consolidation), then stops the MCP
-// servers, then closes the session store.
+// servers, then closes the session store and flushes Langfuse traces.
 func (rt *agentRuntime) close() error {
 	rt.loop.Wait()
 	rt.mcp.Close()
-	if err := rt.sessions.Close(); err != nil {
-		return fmt.Errorf("close sessions: %w", err)
+	var err error
+	if closeErr := rt.sessions.Close(); closeErr != nil {
+		err = fmt.Errorf("close sessions: %w", closeErr)
 	}
-	return nil
+	return errors.Join(err, rt.setup.close())
 }
 
 // closeInto closes rt and joins any error into *err, for defers.

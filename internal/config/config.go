@@ -90,6 +90,7 @@ type Config struct {
 	Channels map[string]json.RawMessage `json:"channels"`
 	Gateway  GatewayConfig              `json:"gateway"`
 	API      APIConfig                  `json:"api"`
+	Langfuse LangfuseConfig             `json:"langfuse"`
 }
 
 // AgentsConfig holds agent settings.
@@ -362,6 +363,7 @@ func Default() *Config {
 		Channels: map[string]json.RawMessage{},
 		Gateway:  defaultGateway(),
 		API:      defaultAPI(),
+		Langfuse: defaultLangfuse(),
 	}
 }
 
@@ -513,6 +515,7 @@ func (c *Config) ApplyEnv(getenv func(string) string) {
 		set(&pc.APIBase, up+"_API_BASE")
 	}
 	set(&c.API.APIKey, "API_KEY")
+	c.applyLangfuseEnv(getenv)
 }
 
 // EnvKeyName returns the environment variable that overrides a provider's
@@ -627,6 +630,7 @@ func (c *Config) Validate() error {
 	validateChannels(c.Channels, bad)
 	validateGateway(c.Gateway, bad)
 	validateAPI(c.API, bad)
+	validateLangfuse(c.Langfuse, bad)
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config: %w", errors.Join(errs...))
 	}

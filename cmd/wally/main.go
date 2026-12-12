@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -120,6 +121,9 @@ type app struct {
 	exit func(code int)
 	// newProvider builds the model provider; nil uses the config.
 	newProvider func(*config.Config) (providers.Provider, error)
+	// langfuseHTTPClient overrides the HTTP client used by the Langfuse
+	// tracer (for tests).
+	langfuseHTTPClient *http.Client
 	// mcpTransport connects to MCP servers; nil uses mcp's default
 	// transports with the configured SSRF policy.
 	mcpTransport mcp.TransportFactory

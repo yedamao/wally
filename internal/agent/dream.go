@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 
+	"github.com/yedamao/wally/internal/langfuse"
 	"github.com/yedamao/wally/internal/memory"
 	"github.com/yedamao/wally/internal/tools"
 )
@@ -18,17 +19,34 @@ const DreamChannel = "dream"
 // its Messages and Tools are replaced.
 func DreamRun(r *Runner, cb *ContextBuilder, spec RunSpec) memory.DreamRunFunc {
 	return func(ctx context.Context, prompt string, reg *tools.Registry) (memory.DreamOutcome, error) {
+		runCtx, span := spec.Tracer.StartTrace(ctx, langfuse.TraceOptions{
+			Name:            "wally.dream",
+			ObservationType: langfuse.TypeAgent,
+			Input:           prompt,
+			Tags:            []string{DreamChannel},
+			Metadata:        map[string]any{"channel": DreamChannel},
+		})
+		defer span.End()
+
 		spec := spec
 		spec.Messages = cb.BuildMessages("", nil, prompt, nil, DreamChannel)
 		spec.Tools = reg
-		res, err := r.Run(ctx, spec)
+		res, err := r.Run(runCtx, spec)
+		if err != nil {
+			span.RecordError(err)
+		}
 		if res == nil {
 			return memory.DreamOutcome{}, err
 		}
-		return memory.DreamOutcome{
+		outcome := memory.DreamOutcome{
 			Completed:  err == nil && res.StopReason == StopCompleted,
 			StopReason: res.StopReason,
 			Reply:      res.FinalContent,
-		}, err
+		}
+		span.SetOutput(outcome.Reply)
+		span.SetMetadata("completed", outcome.Completed)
+		span.SetMetadata("stop_reason", outcome.StopReason)
+		span.SetMetadata("iterations", res.Iterations)
+		return outcome, err
 	}
 }
