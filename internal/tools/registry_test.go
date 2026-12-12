@@ -356,3 +356,19 @@ func TestLevenshtein(t *testing.T) {
 		}
 	}
 }
+
+func TestCloneExcept(t *testing.T) {
+	r := newTestRegistry(t)
+	cloned := r.CloneExcept("exec", "missing")
+	if _, ok := cloned.Get("exec"); ok {
+		t.Error("cloned registry still contains excluded tool exec")
+	}
+	if _, ok := cloned.Get("read_file"); !ok {
+		t.Error("cloned registry missing read_file")
+	}
+	// Mutating the clone does not affect the original.
+	cloned.Unregister("read_file")
+	if _, ok := r.Get("read_file"); !ok {
+		t.Error("mutating clone affected original registry")
+	}
+}

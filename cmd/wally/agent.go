@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/yedamao/wally/internal/agent"
+	"github.com/yedamao/wally/internal/agent/subagent"
 	"github.com/yedamao/wally/internal/providers"
 )
 
@@ -41,10 +42,21 @@ func (a *app) agent(ctx context.Context, args []string) (err error) {
 		return errors.New("session key must not be empty")
 	}
 
+	var subDeliver func(context.Context, subagent.Announcement) error
+	if message == "" {
+		var printMu sync.Mutex
+		subDeliver = func(_ context.Context, ann subagent.Announcement) error {
+			printMu.Lock()
+			defer printMu.Unlock()
+			fmt.Fprintf(a.stdout, "\n%s\n\nyou> ", ann.Text)
+			return nil
+		}
+	}
 	rt, err := a.buildRuntime(flags, runtimeOptions{
-		loadOptions: loadOptions{level: slog.LevelWarn},
-		hooks:       &toolHints{w: a.stderr},
-		cronNote:    agentCronNote,
+		loadOptions:     loadOptions{level: slog.LevelWarn},
+		hooks:           &toolHints{w: a.stderr},
+		cronNote:        agentCronNote,
+		subagentDeliver: subDeliver,
 	})
 	if err != nil {
 		return err

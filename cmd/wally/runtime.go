@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yedamao/wally/internal/agent"
+	"github.com/yedamao/wally/internal/agent/subagent"
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/config"
 	"github.com/yedamao/wally/internal/cron"
@@ -186,6 +187,9 @@ type runtimeOptions struct {
 	cronDeliver cron.DeliverFunc
 	// cronNote is appended to the cron tool's add results.
 	cronNote string
+	// subagentDeliver delivers finished background subagent announcements
+	// (defaults to publishing on bus when bus != nil).
+	subagentDeliver func(context.Context, subagent.Announcement) error
 }
 
 // agentRuntime is the agent as `agent`, `gateway` and `cron run` run
@@ -219,6 +223,8 @@ type agentRuntime struct {
 	// recall searches past sessions, history.jsonl and workspace memory
 	// files, and backs the WebUI's /ui/memory endpoints.
 	recall *memory.Recaller
+	// subagents runs isolated background tasks spawned by the spawn tool.
+	subagents *subagent.Manager
 }
 
 // runCronJob runs one cron job: the Dream or heartbeat system job, or an
@@ -420,6 +426,57 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 	// reads the registry on every request.
 	rt.loop = loop
 	rt.sessions = sessions
+	subIter := subagent.DefaultMaxIterations
+	if d.MaxToolIterations > 0 && d.MaxToolIterations < subIter {
+		subIter = d.MaxToolIterations
+	}
+	subDeliver := opts.subagentDeliver
+	if subDeliver == nil && opts.bus != nil {
+		subDeliver = func(ctx context.Context, ann subagent.Announcement) error {
+			if ann.Channel == "" || ann.ChatID == "" {
+				return nil
+			}
+			return opts.bus.PublishOutbound(ctx, bus.OutboundMessage{
+				Channel:  ann.Channel,
+				ChatID:   ann.ChatID,
+				Content:  ann.Text,
+				Metadata: ann.Metadata,
+			})
+		}
+	}
+	rt.subagents, err = subagent.NewManager(subagent.Config{
+		Provider:      provider,
+		Tools:         reg,
+		Workspace:     ws.Root,
+		MaxIterations: subIter,
+		MaxTokens:     d.MaxTokens,
+		Temperature:   &d.Temperature,
+		Tracer:        s.tracer,
+		Logger:        logger,
+		Announce: func(ctx context.Context, ann subagent.Announcement) error {
+			var recErr error
+			if ann.Task.SessionKey != "" {
+				recErr = loop.Record(ctx, ann.Task.SessionKey, providers.Message{
+					Role:    providers.RoleAssistant,
+					Content: ann.Text,
+				})
+			}
+			var delErr error
+			if subDeliver != nil {
+				delErr = subDeliver(ctx, ann)
+			}
+			return errors.Join(recErr, delErr)
+		},
+	})
+	if err != nil {
+		sessions.Close()
+		return nil, err
+	}
+	if err := reg.Register(subagent.NewTool(rt.subagents)); err != nil {
+		rt.subagents.Close()
+		sessions.Close()
+		return nil, err
+	}
 	// The MCP servers share web_fetch's policy, so a whitelist change
 	// applied to it reaches them too.
 	rt.mcp = a.newMCP(cfg, reg, logger, f.verbose, mcp.WithOAuthStore(mcpOAuthStore(s.configPath, logger)), mcp.WithSSRFPolicy(ssrf))
@@ -459,10 +516,13 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 	return rt, nil
 }
 
-// close releases the runtime in reverse order of use: it waits for the
-// loop's turns and background work (consolidation), then stops the MCP
+// close releases the runtime in reverse order of use: it stops background
+// subagents, waits for the loop's turns and consolidation, stops the MCP
 // servers, then closes the session store and flushes Langfuse traces.
 func (rt *agentRuntime) close() error {
+	if rt.subagents != nil {
+		rt.subagents.Close()
+	}
 	rt.loop.Wait()
 	rt.mcp.Close()
 	var err error

@@ -22,7 +22,8 @@ official MCP Go SDK, a WebSocket library (`coder/websocket`),
   and recovery from truncated or empty responses.
 - Tools: `read_file`, `write_file`, `edit_file`, `list_dir`, `exec`,
   `memory_recall` (full-text search across SQLite sessions, `memory/history.jsonl`,
-  and workspace memory/profile files), `web_fetch`, `web_search` (zero-config
+  and workspace memory/profile files), `spawn` (isolated background subagents
+  that report back to your chat when done), `web_fetch`, `web_search` (zero-config
   DuckDuckGo default, plus Tavily, Brave, SearXNG and DeepSeek; see
   [Web search](#web-search)), `message` (send a message with
   workspace files or http(s) URLs attached), `generate_image` (opt-in; OpenRouter or OpenAI images
@@ -312,6 +313,25 @@ Results can be filtered by `source` (`all`, `sessions`, `history`,
 (`#/memory`) exposes the same search alongside an editor for curated
 memory files (`MEMORY.md`, `USER.md`, `SOUL.md`, `HEARTBEAT.md`) and
 recent Dream history.
+
+### Background subagents
+
+The `spawn` tool delegates long or independent tasks (research, code
+audits, multi-step analysis) to an isolated background subagent without
+blocking the active chat or cluttering its context window. Ask Wally
+naturally—e.g. *"in the background, compare 5 keyboards and summarize
+the top 3"*—or manage tasks with *"what background tasks are running?"*
+and *"cancel sub-1"*.
+
+- Each subagent runs in its own goroutine with a clean context, up to 15
+  tool iterations, a 10-minute timeout (with automatic no-tool wrap-up
+  of partial findings if time runs out), and a restricted toolset (file,
+  shell, web, `memory_recall`, and MCP tools; `spawn`, `cron`, and
+  `message` are excluded so subagents cannot recurse or spam channels).
+- At most 4 background subagents run concurrently.
+- Tasks are scoped to the chat session that created them (other chats
+  cannot inspect or cancel them). When finished, the final report is
+  recorded in the originating session and delivered back to that chat.
 
 ### Sending files (message tool)
 
