@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -167,7 +168,8 @@ func (s *webSettings) view(cfg *config.Config) websocket.SettingsView {
 		RestartRequired: settingsDiff(saved, s.running),
 		EnvOverrides:    slices.Clone(s.envSet),
 		Choices: websocket.SettingsChoices{Provider: providerChoices(), ExecSandbox: sandboxChoices(),
-			ImageGenerationProvider: slices.Clone(config.ImageProviders), WebProvider: webProviderChoices()},
+			ImageGenerationProvider: slices.Clone(config.ImageProviders), WebProvider: webProviderChoices(),
+			WebSearchProvider: webSearchProviderChoices()},
 	}
 }
 
@@ -196,6 +198,7 @@ func settingsOf(cfg *config.Config) websocket.Settings {
 			SSRFWhitelist: append([]string{}, cfg.Tools.SSRFWhitelist...),
 			WebSearch: websocket.WebSearchSettings{
 				Provider:   cfg.Tools.Web.Search.Provider,
+				BaseURL:    cfg.Tools.Web.Search.BaseURL,
 				MaxResults: orDefault(cfg.Tools.Web.Search.MaxResults, config.DefaultWebSearchResults),
 				Timeout:    orDefault(cfg.Tools.Web.Search.Timeout, config.DefaultWebSearchTimeout),
 			},
@@ -249,6 +252,7 @@ func settingsDiff(saved, running websocket.Settings) []string {
 	add(ssrfWhitelistSetting, !slices.Equal(saved.Tools.SSRFWhitelist, running.Tools.SSRFWhitelist))
 	sw, rw := saved.Tools.WebSearch, running.Tools.WebSearch
 	add("tools.web_search.provider", sw.Provider != rw.Provider)
+	add("tools.web_search.base_url", sw.BaseURL != rw.BaseURL)
 	add("tools.web_search.max_results", sw.MaxResults != rw.MaxResults)
 	add("tools.web_search.timeout", sw.Timeout != rw.Timeout)
 	add("tools.web_fetch_provider", saved.Tools.WebFetchProvider != running.Tools.WebFetchProvider)
@@ -417,11 +421,27 @@ func applyImageGeneration(ig *config.ImageGenerationConfig, p websocket.ImageGen
 func applyWebSearch(ws *config.WebSearchConfig, p websocket.WebSearchPatch) error {
 	const at = "tools.web_search."
 	if p.Provider != nil {
-		name, err := checkWebProvider(at+"provider", *p.Provider)
+		name, err := checkChoice(at+"provider", *p.Provider, webSearchProviderChoices())
 		if err != nil {
 			return err
 		}
 		ws.Provider = name
+	}
+	if p.BaseURL != nil {
+		base := strings.TrimSpace(*p.BaseURL)
+		if len(base) > 512 {
+			return fmt.Errorf("%sbase_url must be at most 512 bytes", at)
+		}
+		if base != "" {
+			u, err := url.Parse(base)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("%sbase_url must be an http:// or https:// URL", at)
+			}
+			if u.User != nil {
+				return fmt.Errorf("%sbase_url must not contain embedded credentials", at)
+			}
+		}
+		ws.BaseURL = base
 	}
 	if p.MaxResults != nil {
 		n := *p.MaxResults
@@ -440,25 +460,63 @@ func applyWebSearch(ws *config.WebSearchConfig, p websocket.WebSearchPatch) erro
 	return nil
 }
 
-// checkWebProvider returns the web tool provider name, trimmed and
+// checkWebProvider returns the web_fetch provider name, trimmed and
 // lower-cased, or an error naming it as field.
 func checkWebProvider(field, name string) (string, error) {
+	return checkChoice(field, name, webProviderChoices())
+}
+
+func checkChoice(field, name string, choices []string) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
-	if !slices.Contains(webProviderChoices(), name) {
-		return "", fmt.Errorf("%s %q is not one of %q", field, name, webProviderChoices())
+	if !slices.Contains(choices, name) {
+		return "", fmt.Errorf("%s %q is not one of %q", field, name, choices)
 	}
 	return name, nil
 }
 
-// webProviderChoices are the web_search and web_fetch providers: none
-// (direct fetch) and DeepSeek.
+// webProviderChoices are the web_fetch providers: direct ("") and DeepSeek.
 func webProviderChoices() []string { return []string{"", config.WebSearchDeepSeek} }
+
+// webSearchProviderChoices are the web_search providers: disabled ("")
+// followed by every supported backend.
+func webSearchProviderChoices() []string {
+	return append([]string{""}, config.WebSearchProviders...)
+}
 
 // webSearchKeySource names where web_search's key would come from after
 // a restart, as config.WebSearchAPIKey resolves it, without the key.
 func webSearchKeySource(cfg *config.Config, getenv func(string) string) string {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
+	}
+	provider := strings.ToLower(strings.TrimSpace(cfg.Tools.Web.Search.Provider))
+	switch provider {
+	case config.WebSearchDuckDuckGo:
+		return ""
+	case config.WebSearchTavily:
+		switch {
+		case strings.TrimSpace(cfg.Tools.Web.Search.APIKey) != "":
+			return "tools.web.search.apiKey"
+		case getenv("TAVILY_API_KEY") != "", getenv("WEB_SEARCH_API_KEY") != "":
+			return "environment"
+		}
+		return ""
+	case config.WebSearchBrave:
+		switch {
+		case strings.TrimSpace(cfg.Tools.Web.Search.APIKey) != "":
+			return "tools.web.search.apiKey"
+		case getenv("BRAVE_API_KEY") != "", getenv("WEB_SEARCH_API_KEY") != "":
+			return "environment"
+		}
+		return ""
+	case config.WebSearchSearXNG:
+		switch {
+		case strings.TrimSpace(cfg.Tools.Web.Search.APIKey) != "":
+			return "tools.web.search.apiKey"
+		case getenv("WEB_SEARCH_API_KEY") != "":
+			return "environment"
+		}
+		return ""
 	}
 	switch {
 	case strings.TrimSpace(cfg.Tools.Web.Search.APIKey) != "":

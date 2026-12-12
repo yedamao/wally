@@ -292,8 +292,9 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		return nil, err
 	}
 	reg := tools.NewRegistry()
-	// The DeepSeek tools key is resolved here and never saved.
+	// Search and fetch keys are resolved here and never saved.
 	searchKey := cfg.WebSearchAPIKey(a.getenv)
+	deepSeekKey := cfg.DeepSeekToolsAPIKey(a.getenv)
 	err = builtin.RegisterAll(reg, builtin.Config{
 		Workspace: ws,
 		Exec: builtin.ExecConfig{
@@ -311,11 +312,12 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 			MaxBytes:       cfg.Tools.Web.FetchMaxBytes,
 			Policy:         ssrf,
 			Provider:       cfg.Tools.Web.Fetch.Provider,
-			DeepSeekAPIKey: searchKey,
+			DeepSeekAPIKey: deepSeekKey,
 		},
 		Search: builtin.WebSearchConfig{
 			Provider:   cfg.Tools.Web.Search.Provider,
 			APIKey:     searchKey,
+			URL:        cfg.WebSearchBaseURL(a.getenv),
 			MaxResults: cfg.Tools.Web.Search.MaxResults,
 			Timeout:    time.Duration(cfg.Tools.Web.Search.Timeout) * time.Second,
 		},

@@ -89,7 +89,7 @@ func TestWebSettingsRoundTrip(t *testing.T) {
 			Provider: config.DefaultImageProvider, Model: config.DefaultImageModel, DefaultAspectRatio: config.DefaultImageAspectRatio,
 			DefaultImageSize: config.DefaultImageSize, MaxImagesPerTurn: config.DefaultMaxImagesPerTurn,
 		}, SSRFWhitelist: []string{}, WebSearch: websocket.WebSearchSettings{
-			MaxResults: config.DefaultWebSearchResults, Timeout: config.DefaultWebSearchTimeout,
+			Provider: config.DefaultWebSearchProvider, MaxResults: config.DefaultWebSearchResults, Timeout: config.DefaultWebSearchTimeout,
 		}},
 		Channels: map[string]websocket.ChannelSettings{"telegram": {}, "websocket": {Enabled: true}},
 	}
@@ -357,7 +357,7 @@ func TestWebSettingsWebSearch(t *testing.T) {
 	}
 
 	for _, p := range []websocket.WebSearchPatch{
-		{Provider: ptr("brave")}, {MaxResults: ptr(0)}, {MaxResults: ptr(51)}, {Timeout: ptr(0)}, {Timeout: ptr(301)},
+		{Provider: ptr("unknown")}, {BaseURL: ptr("ftp://bad.example")}, {BaseURL: ptr("http://user:pass@host")}, {MaxResults: ptr(0)}, {MaxResults: ptr(51)}, {Timeout: ptr(0)}, {Timeout: ptr(301)},
 	} {
 		if _, err := s.UpdateSettings(websocket.SettingsPatch{Tools: &websocket.ToolSettingsPatch{WebSearch: &p}}); !errors.Is(err, websocket.ErrInvalidSettings) {
 			t.Errorf("%+v: err = %v", p, err)
@@ -366,12 +366,32 @@ func TestWebSettingsWebSearch(t *testing.T) {
 	if _, err := s.UpdateSettings(websocket.SettingsPatch{Tools: &websocket.ToolSettingsPatch{WebFetchProvider: ptr("jina")}}); !errors.Is(err, websocket.ErrInvalidSettings) {
 		t.Errorf("fetch provider jina: err = %v", err)
 	}
+
+	// SearXNG with base_url and DuckDuckGo (zero-config) both save cleanly.
+	v, err = s.UpdateSettings(websocket.SettingsPatch{Tools: &websocket.ToolSettingsPatch{
+		WebSearch: &websocket.WebSearchPatch{Provider: ptr("searxng"), BaseURL: ptr(" http://127.0.0.1:8080 ")},
+	}})
+	if err != nil {
+		t.Fatalf("searxng update: %v", err)
+	}
+	if v.Settings.Tools.WebSearch.Provider != "searxng" || v.Settings.Tools.WebSearch.BaseURL != "http://127.0.0.1:8080" {
+		t.Errorf("searxng settings = %+v", v.Settings.Tools.WebSearch)
+	}
 }
 
 func TestWebSearchKeySource(t *testing.T) {
 	env := map[string]string{}
 	getenv := func(k string) string { return env[k] }
 	cfg := config.Default()
+	// DuckDuckGo needs no key.
+	env["WEB_SEARCH_API_KEY"] = envSecret
+	if got := webSearchKeySource(cfg, getenv); got != "" {
+		t.Errorf("duckduckgo key source = %q, want empty", got)
+	}
+
+	// DeepSeek resolution order.
+	cfg.Tools.Web.Search.Provider = config.WebSearchDeepSeek
+	delete(env, "WEB_SEARCH_API_KEY")
 	for _, step := range []struct {
 		set  func()
 		want string
@@ -385,6 +405,22 @@ func TestWebSearchKeySource(t *testing.T) {
 		if got := webSearchKeySource(cfg, getenv); got != step.want {
 			t.Errorf("key source = %q, want %q", got, step.want)
 		}
+	}
+
+	// Tavily and Brave key sources.
+	cfg2 := config.Default()
+	cfg2.Tools.Web.Search.Provider = config.WebSearchTavily
+	env2 := map[string]string{"TAVILY_API_KEY": envSecret}
+	if got := webSearchKeySource(cfg2, func(k string) string { return env2[k] }); got != "environment" {
+		t.Errorf("tavily key source = %q, want environment", got)
+	}
+	cfg2.Tools.Web.Search.Provider = config.WebSearchBrave
+	if got := webSearchKeySource(cfg2, func(k string) string { return env2[k] }); got != "" {
+		t.Errorf("brave without key = %q, want empty", got)
+	}
+	env2["BRAVE_API_KEY"] = envSecret
+	if got := webSearchKeySource(cfg2, func(k string) string { return env2[k] }); got != "environment" {
+		t.Errorf("brave key source = %q, want environment", got)
 	}
 }
 

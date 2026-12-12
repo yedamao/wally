@@ -230,11 +230,15 @@ func TestRegisterAllWebSearch(t *testing.T) {
 		provider string
 		want     bool
 	}{
+		{"duckduckgo", false, "duckduckgo", true},
+		{"tavily", false, "tavily", true},
+		{"brave", false, "brave", true},
+		{"searxng", false, "searxng", true},
 		{"deepseek", false, "deepseek", true},
 		{"case-insensitive", false, "DeepSeek", true},
 		{"empty", false, "", false},
-		{"unknown", false, "brave", false},
-		{"web disabled", true, "deepseek", false},
+		{"unknown", false, "bogus", false},
+		{"web disabled", true, "duckduckgo", false},
 	} {
 		r := tools.NewRegistry()
 		err := RegisterAll(r, Config{Workspace: newWS(t), Exec: ExecConfig{Disabled: true},

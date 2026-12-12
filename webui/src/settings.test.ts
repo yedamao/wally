@@ -65,11 +65,15 @@ test("web search and fetch provider are patched without the key source", () => {
   const draft = clone(saved);
   draft.tools.web_search!.key_source = "environment";
   assert.deepEqual(diffSettings(saved, draft), {});
-  draft.tools.web_search!.provider = "deepseek";
+  draft.tools.web_search!.provider = "searxng";
+  draft.tools.web_search!.base_url = " http://127.0.0.1:8080 ";
   draft.tools.web_search!.max_results = 10;
   draft.tools.web_fetch_provider = "deepseek";
   assert.deepEqual(diffSettings(saved, draft), {
-    tools: { web_search: { provider: "deepseek", max_results: 10 }, web_fetch_provider: "deepseek" },
+    tools: {
+      web_search: { provider: "searxng", base_url: "http://127.0.0.1:8080", max_results: 10 },
+      web_fetch_provider: "deepseek",
+    },
   });
   // An older gateway without the fields sends nothing for them.
   const old = clone(saved);

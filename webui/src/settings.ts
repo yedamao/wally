@@ -53,6 +53,8 @@ function diffImageGeneration(saved: ImageGenerationSettings, draft: ImageGenerat
 function diffWebSearch(saved: WebSearchSettings, draft: WebSearchSettings): NonNullable<NonNullable<SettingsPatch["tools"]>["web_search"]> {
   const patch: NonNullable<NonNullable<SettingsPatch["tools"]>["web_search"]> = {};
   if (draft.provider !== saved.provider) patch.provider = draft.provider;
+  const base = (draft.base_url ?? "").trim();
+  if (base !== (saved.base_url ?? "").trim()) patch.base_url = base;
   if (draft.max_results !== saved.max_results) patch.max_results = draft.max_results;
   if (draft.timeout !== saved.timeout) patch.timeout = draft.timeout;
   return patch;

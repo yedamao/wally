@@ -22,8 +22,9 @@ official MCP Go SDK, a WebSocket library (`coder/websocket`),
   and recovery from truncated or empty responses.
 - Tools: `read_file`, `write_file`, `edit_file`, `list_dir`, `exec`,
   `memory_recall` (full-text search across SQLite sessions, `memory/history.jsonl`,
-  and workspace memory/profile files), `web_fetch`, `web_search` (opt-in; DeepSeek Search API, see
-  [Web search](#web-search-deepseek)), `message` (send a message with
+  and workspace memory/profile files), `web_fetch`, `web_search` (zero-config
+  DuckDuckGo default, plus Tavily, Brave, SearXNG and DeepSeek; see
+  [Web search](#web-search)), `message` (send a message with
   workspace files or http(s) URLs attached), `generate_image` (opt-in; OpenRouter or OpenAI images
   saved to the workspace, see [docs/image-generation.md](docs/image-generation.md)).
   `exec` can run commands in an OS sandbox (phase 4): bubblewrap on Linux,
@@ -378,45 +379,42 @@ sends them with `message`'s `media`, so they arrive as photos on Telegram
 and WeChat and inline in the WebUI. See
 [docs/image-generation.md](docs/image-generation.md) for the options.
 
-### Web search (DeepSeek)
+### Web search
 
-`web_search` is off by default: it is registered only when
-`tools.web.enable` is true and `tools.web.search.provider` is
-`"deepseek"`. Empty or any other provider leaves it out (`web_fetch`
-stays). It calls DeepSeek's client-side Search API
-(`POST https://api.deepseek.com/v1/tools/search`), which DeepSeek bills
-per successful request; it is unrelated to provider-hosted search in
-chat completions, and works whichever chat provider you use.
+`web_search` is enabled by default whenever `tools.web.enable` is true,
+using **DuckDuckGo** (`"provider": "duckduckgo"`) with zero configuration
+and no API key. Set `"provider": ""` to disable `web_search` while
+keeping `web_fetch`, or choose another backend:
+
+| Provider | Key / URL configuration |
+| --- | --- |
+| `duckduckgo` (default) | None — zero-config HTML search (`https://html.duckduckgo.com/html/`). |
+| `tavily` | `tools.web.search.apiKey`, else `TAVILY_API_KEY`, else `WEB_SEARCH_API_KEY`. |
+| `brave` | `tools.web.search.apiKey`, else `BRAVE_API_KEY`, else `WEB_SEARCH_API_KEY`. |
+| `searxng` | `tools.web.search.baseUrl` or `SEARXNG_URL` (instance must allow `format=json`; optional `apiKey`). |
+| `deepseek` | `tools.web.search.apiKey`, else `providers.deepseek.apiKey` (`WALLY_DEEPSEEK_API_KEY`), else `DEEPSEEK_API_KEY` / `WEB_SEARCH_API_KEY`. |
 
 ```json
 {
-  "providers": {"deepseek": {"apiKey": "sk-..."}},
-  "tools": {"web": {"search": {"provider": "deepseek", "maxResults": 5, "timeout": 30}}}
+  "tools": {"web": {"search": {"provider": "duckduckgo", "maxResults": 5, "timeout": 30}}}
 }
 ```
 
-The key is `tools.web.search.apiKey`, else `providers.deepseek.apiKey`
-(so `WALLY_DEEPSEEK_API_KEY` and the Providers page work), else the
-`DEEPSEEK_API_KEY` or `WEB_SEARCH_API_KEY` environment variable; the
-resolved key is never written to `config.json`. `maxResults` (1–50,
-default 5) is the count when the model gives none; the model may ask for
-1–50. `timeout` is in seconds (1–300, default 30). Queries are 1–128
-characters; each result is the title, URL, date and DeepSeek's summary
-(or snippet), capped at 500 characters. Transient failures (408, 429,
-5xx) are retried once after a second; 401, 402 (balance) and 429 get
-explicit messages.
+Resolved keys are never written to `config.json`. `maxResults` (1–50,
+default 5) is the count when the model gives none; `timeout` is in
+seconds (1–300, default 30). Transient failures (408, 429, 5xx) are
+retried once after a second.
 
 `"fetch": {"provider": "deepseek"}` makes `web_fetch` read pages through
 DeepSeek's Fetch API (`POST /v1/tools/fetch`, billed per successful
-request, same key) instead of fetching them itself: DeepSeek's servers
-get the URL and return the page as Markdown. The SSRF policy does not
-apply there (nothing is dialled locally), so internal URLs are simply
-unreachable. Empty (the default) fetches directly.
+request) instead of fetching them itself: DeepSeek's servers get the URL
+and return the page as Markdown. The SSRF policy does not apply there
+(nothing is dialled locally), so internal URLs are simply unreachable.
+Empty (the default) fetches directly.
 
-The Status dialog edits the search provider, result count, timeout and
-the fetch backend, and says where the key comes from; set the key on the
-Providers page (`deepseek`) or in `config.json`. Restart the gateway
-after saving.
+The WebUI's **Tools** page edits the search provider, SearXNG URL,
+result count, timeout and the fetch backend, and shows where any key
+comes from. Restart the gateway after saving.
 
 ### Scheduled jobs (cron)
 
@@ -1305,7 +1303,8 @@ and press Enter. Each reply is a full agent turn, tools included.
   | `tools.image_generation.model` | `tools.imageGeneration.model` | as `model`; required when enabled |
   | `tools.image_generation.default_aspect_ratio` / `default_image_size` | `tools.imageGeneration.defaultAspectRatio` / `defaultImageSize` | non-empty, no spaces, at most 32 bytes |
   | `tools.image_generation.max_images_per_turn` | `tools.imageGeneration.maxImagesPerTurn` | 1–8 |
-  | `tools.web_search.provider` | `tools.web.search.provider` | `""` (no `web_search`) or `deepseek` |
+  | `tools.web_search.provider` | `tools.web.search.provider` | `""` (disabled), `duckduckgo` (default), `tavily`, `brave`, `searxng`, or `deepseek` |
+  | `tools.web_search.base_url` | `tools.web.search.baseUrl` | optional `http(s)://` URL (required for `searxng` unless `SEARXNG_URL` is set) |
   | `tools.web_search.max_results` | `tools.web.search.maxResults` | 1–50 |
   | `tools.web_search.timeout` | `tools.web.search.timeout` | 1–300 seconds |
   | `tools.web_fetch_provider` | `tools.web.fetch.provider` | `""` (direct) or `deepseek` |

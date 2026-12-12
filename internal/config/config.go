@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,9 +59,25 @@ const (
 	MaxWebSearchTimeout     = 300
 )
 
-// WebSearchDeepSeek is the tools.web.search.provider that enables
-// web_search.
-const WebSearchDeepSeek = "deepseek"
+// Supported tools.web.search.provider values. DefaultWebSearchProvider
+// ("duckduckgo") requires no API key and works out of the box.
+const (
+	WebSearchDuckDuckGo      = "duckduckgo"
+	WebSearchTavily          = "tavily"
+	WebSearchBrave           = "brave"
+	WebSearchSearXNG         = "searxng"
+	WebSearchDeepSeek        = "deepseek"
+	DefaultWebSearchProvider = WebSearchDuckDuckGo
+)
+
+// WebSearchProviders lists every supported web_search provider in display order.
+var WebSearchProviders = []string{
+	WebSearchDuckDuckGo,
+	WebSearchTavily,
+	WebSearchBrave,
+	WebSearchSearXNG,
+	WebSearchDeepSeek,
+}
 
 // ProviderAuto picks the provider from the model name and configured keys.
 const ProviderAuto = "auto"
@@ -308,15 +325,17 @@ type WebFetchConfig struct {
 	Provider string `json:"provider"`
 }
 
-// WebSearchConfig configures the web_search tool. It is registered only
-// when Provider is "deepseek" (the client-side DeepSeek Search API, billed
-// per successful call); empty or any other provider leaves it out.
+// WebSearchConfig configures the web_search tool. Default is "duckduckgo"
+// (zero-config, no API key); set Provider to "" to disable web_search, or
+// pick "tavily", "brave", "searxng" or "deepseek".
 type WebSearchConfig struct {
 	Provider string `json:"provider"`
-	// APIKey is the search key; empty falls back to
-	// providers.deepseek.apiKey, then DEEPSEEK_API_KEY and
-	// WEB_SEARCH_API_KEY.
+	// APIKey is the search key for providers that need one (tavily, brave,
+	// deepseek; optional for searxng; unused for duckduckgo).
 	APIKey string `json:"apiKey"`
+	// BaseURL overrides the provider's search endpoint (required for
+	// searxng unless SEARXNG_URL is set).
+	BaseURL string `json:"baseUrl,omitempty"`
 	// MaxResults is the default result count (0 means 5, at most 50).
 	MaxResults int `json:"maxResults"`
 	// Timeout is the request timeout in seconds (0 means 30).
@@ -345,7 +364,7 @@ func Default() *Config {
 			Exec: ExecToolConfig{Enable: true, Timeout: DefaultExecTimeout, DenyPatterns: []string{}, AllowPatterns: []string{}, AllowedEnvKeys: []string{},
 				SandboxRoBinds: []string{}, SandboxRwBinds: []string{}},
 			Web: WebToolConfig{Enable: true, FetchMaxBytes: DefaultFetchMaxBytes,
-				Search: WebSearchConfig{MaxResults: DefaultWebSearchResults, Timeout: DefaultWebSearchTimeout}},
+				Search: WebSearchConfig{Provider: DefaultWebSearchProvider, MaxResults: DefaultWebSearchResults, Timeout: DefaultWebSearchTimeout}},
 			Browser: BrowserToolConfig{Headless: true, StartURL: "about:blank", Width: DefaultBrowserWidth,
 				Height: DefaultBrowserHeight, AllowedDomains: []string{}, MaxElements: DefaultBrowserMaxElements,
 				MaxSessions: DefaultBrowserMaxSessions},
@@ -621,6 +640,11 @@ func (c *Config) Validate() error {
 	if ws := c.Tools.Web.Search; ws.Timeout < 0 || ws.Timeout > MaxWebSearchTimeout {
 		bad("tools.web.search.timeout must be in [1, %d] seconds (0 for the default), got %d", MaxWebSearchTimeout, ws.Timeout)
 	}
+	if base := strings.TrimSpace(c.Tools.Web.Search.BaseURL); base != "" {
+		if err := validateHTTPBaseURL(base); err != nil {
+			bad("tools.web.search.baseUrl: %v", err)
+		}
+	}
 	if _, err := security.ParseWhitelist(c.Tools.SSRFWhitelist); err != nil {
 		bad("tools.ssrfWhitelist%v", err)
 	}
@@ -711,13 +735,55 @@ func SafeRelDir(dir string) (string, error) {
 	return norm, nil
 }
 
-// WebSearchAPIKey returns the DeepSeek key web_search and a "deepseek"
-// web_fetch use: tools.web.search.apiKey,
-// else providers.deepseek.apiKey (with WALLY_DEEPSEEK_API_KEY, or legacy
-// NANOBOT_GO_DEEPSEEK_API_KEY, applied
-// when ApplyEnv ran), else the DEEPSEEK_API_KEY or WEB_SEARCH_API_KEY
-// environment variable. The result is never saved.
+func validateHTTPBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("must be an http:// or https:// URL, got %q", raw)
+	}
+	if u.User != nil {
+		return errors.New("must not contain embedded credentials")
+	}
+	return nil
+}
+
+// WebSearchAPIKey returns the resolved API key for the configured
+// tools.web.search.provider. The result is never saved.
 func (c *Config) WebSearchAPIKey(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	var candidates []string
+	switch strings.ToLower(strings.TrimSpace(c.Tools.Web.Search.Provider)) {
+	case WebSearchDuckDuckGo:
+		return ""
+	case WebSearchTavily:
+		candidates = []string{c.Tools.Web.Search.APIKey, getenv("TAVILY_API_KEY"), getenv("WEB_SEARCH_API_KEY")}
+	case WebSearchBrave:
+		candidates = []string{c.Tools.Web.Search.APIKey, getenv("BRAVE_API_KEY"), getenv("WEB_SEARCH_API_KEY")}
+	case WebSearchSearXNG:
+		candidates = []string{c.Tools.Web.Search.APIKey, getenv("WEB_SEARCH_API_KEY")}
+	default:
+		// DeepSeek (or unset): keep existing resolution order.
+		return c.DeepSeekToolsAPIKey(getenv)
+	}
+	for _, k := range candidates {
+		if k = strings.TrimSpace(k); k != "" {
+			return k
+		}
+	}
+	return ""
+}
+
+// DeepSeekToolsAPIKey returns the DeepSeek key used by a "deepseek"
+// web_search or web_fetch backend: tools.web.search.apiKey, else
+// providers.deepseek.apiKey, else DEEPSEEK_API_KEY or WEB_SEARCH_API_KEY.
+func (c *Config) DeepSeekToolsAPIKey(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
 	for _, k := range []string{
 		c.Tools.Web.Search.APIKey,
 		c.Providers.DeepSeek.APIKey,
@@ -727,6 +793,18 @@ func (c *Config) WebSearchAPIKey(getenv func(string) string) string {
 		if k = strings.TrimSpace(k); k != "" {
 			return k
 		}
+	}
+	return ""
+}
+
+// WebSearchBaseURL returns the custom endpoint for web_search:
+// tools.web.search.baseUrl, or SEARXNG_URL when provider is "searxng".
+func (c *Config) WebSearchBaseURL(getenv func(string) string) string {
+	if base := strings.TrimSpace(c.Tools.Web.Search.BaseURL); base != "" {
+		return base
+	}
+	if getenv != nil && strings.EqualFold(strings.TrimSpace(c.Tools.Web.Search.Provider), WebSearchSearXNG) {
+		return strings.TrimSpace(getenv("SEARXNG_URL"))
 	}
 	return ""
 }
