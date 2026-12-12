@@ -26,6 +26,7 @@ func TestToolHint(t *testing.T) {
 		{"web_fetch", `{"url":"https://example.com/a"}`, "fetch https://example.com/a"},
 		{"web_search", `{"query":"go generics"}`, `search "go generics"`},
 		{"memory_recall", `{"query":"dentist"}`, `recall "dentist"`},
+		{"spawn", `{"label":"Shibuya hotels","task":"compare hotels"}`, `spawn Shibuya hotels`},
 		{"read_file", `{}`, "read_file"},
 		{"cron", `{"action":"list"}`, `cron("list")`},
 		{"cron", `{"z":"last","a":"first"}`, `cron("first")`},

@@ -121,6 +121,27 @@ func (r *Registry) Names() []string {
 	return names
 }
 
+// CloneExcept returns a snapshot Registry containing every tool in r
+// except those named in exclude. It inherits r's maxResultChars cap.
+func (r *Registry) CloneExcept(exclude ...string) *Registry {
+	skip := make(map[string]bool, len(exclude))
+	for _, name := range exclude {
+		skip[name] = true
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := &Registry{
+		maxResultChars: r.maxResultChars,
+		tools:          make(map[string]Tool, len(r.tools)),
+	}
+	for name, t := range r.tools {
+		if !skip[name] {
+			out.tools[name] = t
+		}
+	}
+	return out
+}
+
 // Definitions returns tool definitions in a stable order: built-in tools
 // sorted by name, then MCP tools sorted by name. A stable order keeps the
 // prompt prefix cacheable. The returned slice must not be modified.
