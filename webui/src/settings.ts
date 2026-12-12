@@ -1,4 +1,4 @@
-import type { ImageGenerationSettings, Settings, SettingsPatch, SettingsView, WebSearchSettings } from "./api";
+import type { AllowedPath, ImageGenerationSettings, Settings, SettingsPatch, SettingsView, WebSearchSettings } from "./api";
 import { enT, type Translator } from "./i18n/translate.ts";
 
 // diffSettings returns the fields of draft that differ from saved, as a
@@ -9,6 +9,16 @@ export function diffSettings(saved: Settings, draft: Settings): SettingsPatch {
   if (model !== saved.model) patch.model = model;
   if (draft.provider !== saved.provider) patch.provider = draft.provider;
   const tools: SettingsPatch["tools"] = {};
+  if (saved.tools.restrict_to_workspace !== undefined && draft.tools.restrict_to_workspace !== saved.tools.restrict_to_workspace) {
+    tools.restrict_to_workspace = draft.tools.restrict_to_workspace;
+  }
+  if (saved.tools.allowed_paths !== undefined || draft.tools.allowed_paths !== undefined) {
+    const allowed = normalizeAllowedPaths(draft.tools.allowed_paths ?? null);
+    const savedAllowed = normalizeAllowedPaths(saved.tools.allowed_paths ?? null);
+    if (allowed.length !== savedAllowed.length || allowed.some((e, i) => e.path !== savedAllowed[i].path || e.mode !== savedAllowed[i].mode)) {
+      tools.allowed_paths = allowed;
+    }
+  }
   if (draft.tools.exec !== saved.tools.exec) tools.exec = draft.tools.exec;
   if (draft.tools.web_fetch !== saved.tools.web_fetch) tools.web_fetch = draft.tools.web_fetch;
   if (draft.tools.browser !== saved.tools.browser) tools.browser = draft.tools.browser;
@@ -58,6 +68,13 @@ function diffWebSearch(saved: WebSearchSettings, draft: WebSearchSettings): NonN
   if (draft.max_results !== saved.max_results) patch.max_results = draft.max_results;
   if (draft.timeout !== saved.timeout) patch.timeout = draft.timeout;
   return patch;
+}
+
+// normalizeAllowedPaths trims paths, drops blank rows and defaults mode to "ro".
+export function normalizeAllowedPaths(entries: AllowedPath[] | null): AllowedPath[] {
+  return (entries ?? [])
+    .map((e) => ({ path: e.path.trim(), mode: e.mode === "rw" ? ("rw" as const) : ("ro" as const) }))
+    .filter((e) => e.path !== "");
 }
 
 // whitelistLines returns the SSRF whitelist entries of a draft, which

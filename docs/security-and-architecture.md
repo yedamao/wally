@@ -68,6 +68,21 @@ Treat it like giving someone a shell.
 - `restrictToWorkspace` (default `true`) confines file tools to the workspace
   (including through symlinks and `..`) and makes the shell guard reject paths
   outside it.
+- `tools.allowedPaths` grants scoped access to specific extra absolute
+  directories (supports `~`) while keeping `restrictToWorkspace: true` for the
+  rest of the filesystem. Each entry has a `path` and a `mode` (`"ro"` default
+  for read-only, or `"rw"` for read-write); the most specific matching path
+  wins when directories overlap.
+  - File tools open each allowed path through its own `os.Root` (preserving
+    TOCTOU symlink containment), blocking `write_file` and `edit_file` on
+    `"ro"` entries.
+  - For `exec`, `"rw"` entries are allowed through the shell guard (and bound
+    read-write when an OS sandbox is active); `"ro"` entries are only exposed
+    to `exec` when an OS sandbox (`seatbelt` / `bwrap`) enforces read-only
+    access at the kernel level, preventing unsandboxed shell commands from
+    mutating read-only folders.
+  - Configured allowed paths are also listed in the agent and background
+    subagent system prompts and editable from the WebUI **Tools** page.
 - File tools open files through an `os.Root` rooted at the workspace (defeating
   TOCTOU symlink swaps) and only read regular files (never FIFOs or devices).
 - WebUI `/ui/media/` and `/ui/upload` enforce the same `os.Root` containment

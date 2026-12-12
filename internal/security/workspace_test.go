@@ -214,6 +214,104 @@ func TestOpenRoot(t *testing.T) {
 	}
 }
 
+func TestAllowedPathsReadOnlyAndReadWrite(t *testing.T) {
+	ws, outside := newTestWorkspace(t, true)
+	base := filepath.Dir(ws.Root)
+
+	roDir := filepath.Join(base, "health")
+	rwDir := filepath.Join(base, "vault")
+	nestedRW := filepath.Join(roDir, "inbox")
+	nestedRO := filepath.Join(rwDir, "archive")
+	for _, d := range []string{roDir, rwDir, nestedRW, nestedRO} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roFile := filepath.Join(roDir, "today.json")
+	rwFile := filepath.Join(rwDir, "note.md")
+	if err := os.WriteFile(roFile, []byte(`{"steps":8000}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rwFile, []byte("# note"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, outside, filepath.Join(roDir, "escape"))
+
+	// Reject relative path and regular file.
+	if err := ws.AddAllowedPath("relative/dir", true); err == nil {
+		t.Error("expected error for relative allowed path")
+	}
+	if err := ws.AddAllowedPath(roFile, true); err == nil {
+		t.Error("expected error for non-directory allowed path")
+	}
+	// Missing directory is accepted (e.g. unmounted volume).
+	if err := ws.AddAllowedPath(filepath.Join(base, "not-mounted-yet"), true); err != nil {
+		t.Errorf("missing directory should be accepted: %v", err)
+	}
+
+	if err := ws.AddAllowedPath(roDir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.AddAllowedPath(rwDir, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.AddAllowedPath(nestedRW, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.AddAllowedPath(nestedRO, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read allowed in RO; write rejected with ErrReadOnlyPath.
+	gotRO, err := ws.ResolveRead(roFile)
+	if err != nil {
+		t.Fatalf("ResolveRead(roFile): %v", err)
+	}
+	if _, err := ws.ResolveWrite(roFile); !errors.Is(err, ErrReadOnlyPath) {
+		t.Errorf("ResolveWrite(roFile) err = %v, want ErrReadOnlyPath", err)
+	}
+	if ws.Contains(gotRO) {
+		t.Error("Contains(allowed path) must remain false so workspace-only APIs stay confined")
+	}
+
+	// Both read and write allowed in RW.
+	if _, err := ws.ResolveRead(rwFile); err != nil {
+		t.Fatalf("ResolveRead(rwFile): %v", err)
+	}
+	if _, err := ws.ResolveWrite(filepath.Join(rwDir, "new.md")); err != nil {
+		t.Fatalf("ResolveWrite(rwDir/new.md): %v", err)
+	}
+
+	// Most specific nested mount wins in both directions.
+	if _, err := ws.ResolveWrite(filepath.Join(nestedRW, "entry.md")); err != nil {
+		t.Errorf("ResolveWrite(nestedRW) failed: %v", err)
+	}
+	if _, err := ws.ResolveWrite(filepath.Join(nestedRO, "old.md")); !errors.Is(err, ErrReadOnlyPath) {
+		t.Errorf("ResolveWrite(nestedRO) err = %v, want ErrReadOnlyPath", err)
+	}
+
+	// Symlink escape from inside allowed path is blocked at both Resolve and OpenRoot.
+	if _, err := ws.ResolveRead(filepath.Join(roDir, "escape", "secret.txt")); !errors.Is(err, ErrOutsideWorkspace) {
+		t.Errorf("ResolveRead(symlink escape) err = %v, want ErrOutsideWorkspace", err)
+	}
+	root, rel, err := ws.OpenRoot(gotRO)
+	if err != nil {
+		t.Fatalf("OpenRoot(gotRO): %v", err)
+	}
+	defer root.Close()
+	if data, err := root.ReadFile(rel); err != nil || string(data) != `{"steps":8000}` {
+		t.Errorf("root.ReadFile(roFile) = %q, %v", data, err)
+	}
+	if _, err := root.ReadFile(filepath.Join("escape", "secret.txt")); err == nil {
+		t.Error("os.Root followed symlink out of allowed path")
+	}
+
+	// Unlisted outside path remains blocked.
+	if _, err := ws.ResolveRead(filepath.Join(outside, "secret.txt")); !errors.Is(err, ErrOutsideWorkspace) {
+		t.Errorf("ResolveRead(outside) err = %v, want ErrOutsideWorkspace", err)
+	}
+}
+
 func mustSymlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {

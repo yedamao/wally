@@ -287,6 +287,22 @@ func TestValidate(t *testing.T) {
 		}, ""},
 		{"sandbox relative ro bind", func(c *Config) { c.Tools.Exec.SandboxRoBinds = []string{"bin"} }, "sandboxRoBinds[0] must be an absolute path"},
 		{"sandbox empty rw bind", func(c *Config) { c.Tools.Exec.SandboxRwBinds = []string{"/x", ""} }, "sandboxRwBinds[1]"},
+		{"allowed paths valid", func(c *Config) {
+			c.Tools.AllowedPaths = []AllowedPathConfig{
+				{Path: "~/Library/Mobile Documents/iCloud~md~obsidian/Documents/maoda", Mode: "rw"},
+				{Path: "/tmp/health", Mode: "ro"},
+				{Path: "/tmp/default-ro"},
+			}
+		}, ""},
+		{"allowed paths relative", func(c *Config) {
+			c.Tools.AllowedPaths = []AllowedPathConfig{{Path: "relative/dir", Mode: "ro"}}
+		}, "tools.allowedPaths[0].path must be an absolute path"},
+		{"allowed paths empty", func(c *Config) {
+			c.Tools.AllowedPaths = []AllowedPathConfig{{Path: "", Mode: "ro"}}
+		}, "tools.allowedPaths[0].path must be an absolute path"},
+		{"allowed paths bad mode", func(c *Config) {
+			c.Tools.AllowedPaths = []AllowedPathConfig{{Path: "/tmp/notes", Mode: "write"}}
+		}, "tools.allowedPaths[0].mode must be \"ro\" or \"rw\""},
 		{"fetch bytes", func(c *Config) { c.Tools.Web.FetchMaxBytes = -1 }, "fetchMaxBytes"},
 		{"web search", func(c *Config) {
 			c.Tools.Web.Search = WebSearchConfig{Provider: "deepseek", MaxResults: 50, Timeout: 300}

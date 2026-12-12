@@ -23,6 +23,7 @@ import (
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/langfuse"
 	"github.com/yedamao/wally/internal/providers"
+	"github.com/yedamao/wally/internal/security"
 	"github.com/yedamao/wally/internal/tools"
 )
 
@@ -91,6 +92,7 @@ type Config struct {
 	Provider      providers.Provider
 	Tools         *tools.Registry
 	Workspace     string
+	AllowedPaths  []security.AllowedPath
 	Model         string
 	MaxIterations int
 	MaxTokens     int
@@ -144,6 +146,7 @@ type Manager struct {
 	runner        *agent.Runner
 	tools         *tools.Registry
 	workspace     string
+	allowedPaths  []security.AllowedPath
 	model         string
 	maxIterations int
 	maxTokens     int
@@ -192,6 +195,7 @@ func NewManager(cfg Config) (*Manager, error) {
 		runner:        agent.NewRunner(cfg.Provider),
 		tools:         cfg.Tools,
 		workspace:     cfg.Workspace,
+		allowedPaths:  slices.Clone(cfg.AllowedPaths),
 		model:         cfg.Model,
 		maxIterations: maxIter,
 		maxTokens:     cfg.MaxTokens,
@@ -530,6 +534,16 @@ You are an autonomous background subagent spawned by Wally to complete one deleg
 `, now, osName, runtime.GOARCH)
 	if m.workspace != "" {
 		fmt.Fprintf(&b, "- Workspace: %s\n", m.workspace)
+	}
+	if len(m.allowedPaths) > 0 {
+		b.WriteString("- Additional allowed paths:\n")
+		for _, p := range m.allowedPaths {
+			mode := "read-write"
+			if p.ReadOnly {
+				mode = "read-only"
+			}
+			fmt.Fprintf(&b, "  - %s (%s)\n", p.Root, mode)
+		}
 	}
 	b.WriteString(`
 ## Rules

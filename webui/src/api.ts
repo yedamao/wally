@@ -88,12 +88,19 @@ export interface FallbackModel {
   model: string;
 }
 
+export interface AllowedPath {
+  path: string;
+  mode: "ro" | "rw";
+}
+
 export interface Settings {
   model: string;
   provider: string;
   /** Tried in order when the primary provider fails. */
   fallbackModels: FallbackModel[] | null;
   tools: {
+    restrict_to_workspace?: boolean;
+    allowed_paths?: AllowedPath[] | null;
     exec: boolean;
     web_fetch: boolean;
     browser: boolean;
@@ -153,7 +160,9 @@ export interface SettingsPatch {
   provider?: string;
   /** Replaces the whole list; [] clears it. */
   fallbackModels?: FallbackModel[];
-  tools?: Partial<Omit<Settings["tools"], "image_generation" | "ssrf_whitelist" | "web_search">> & {
+  tools?: Partial<Omit<Settings["tools"], "image_generation" | "ssrf_whitelist" | "web_search" | "allowed_paths">> & {
+    /** Replaces the whole list; [] clears it. */
+    allowed_paths?: AllowedPath[];
     image_generation?: Partial<ImageGenerationSettings>;
     web_search?: Partial<Omit<WebSearchSettings, "key_source">>;
     /** Replaces the whole list; [] clears it. */

@@ -85,7 +85,7 @@ func TestWebSettingsRoundTrip(t *testing.T) {
 	want := websocket.Settings{
 		Model: "claude-test", Provider: "anthropic",
 		FallbackModels: []websocket.FallbackModel{},
-		Tools: websocket.ToolSettings{Exec: true, WebFetch: true, ImageGeneration: websocket.ImageGenerationSettings{
+		Tools: websocket.ToolSettings{RestrictToWorkspace: true, AllowedPaths: []websocket.AllowedPath{}, Exec: true, WebFetch: true, ImageGeneration: websocket.ImageGenerationSettings{
 			Provider: config.DefaultImageProvider, Model: config.DefaultImageModel, DefaultAspectRatio: config.DefaultImageAspectRatio,
 			DefaultImageSize: config.DefaultImageSize, MaxImagesPerTurn: config.DefaultMaxImagesPerTurn,
 		}, SSRFWhitelist: []string{}, WebSearch: websocket.WebSearchSettings{
@@ -593,5 +593,49 @@ func TestWebSettingsSaveDisabledSkills(t *testing.T) {
 	}
 	if cfg.Agents.Defaults.Model != "claude-test" {
 		t.Errorf("model = %q", cfg.Agents.Defaults.Model)
+	}
+}
+
+func TestWebSettingsAllowedPaths(t *testing.T) {
+	path := writeSettingsConfig(t)
+	s := runningSettings(t, path, map[string]string{"WALLY_OPENAI_API_KEY": envSecret})
+
+	v, err := s.UpdateSettings(websocket.SettingsPatch{
+		Tools: &websocket.ToolSettingsPatch{
+			RestrictToWorkspace: ptr(false),
+			AllowedPaths: &[]websocket.AllowedPath{
+				{Path: " ~/Documents/health ", Mode: ""},
+				{Path: "/tmp/vault", Mode: "RW"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []websocket.AllowedPath{
+		{Path: "~/Documents/health", Mode: "ro"},
+		{Path: "/tmp/vault", Mode: "rw"},
+	}
+	if v.Settings.Tools.RestrictToWorkspace || !slices.Equal(v.Settings.Tools.AllowedPaths, want) {
+		t.Fatalf("after update: tools = %+v", v.Settings.Tools)
+	}
+	if !slices.Contains(v.RestartRequired, "tools.restrict_to_workspace") || !slices.Contains(v.RestartRequired, "tools.allowed_paths") {
+		t.Errorf("restart_required = %v", v.RestartRequired)
+	}
+
+	// Reject relative paths and invalid modes.
+	if _, err := s.UpdateSettings(websocket.SettingsPatch{
+		Tools: &websocket.ToolSettingsPatch{
+			AllowedPaths: &[]websocket.AllowedPath{{Path: "relative/path", Mode: "ro"}},
+		},
+	}); err == nil || !errors.Is(err, websocket.ErrInvalidSettings) {
+		t.Errorf("relative allowed path err = %v, want ErrInvalidSettings", err)
+	}
+	if _, err := s.UpdateSettings(websocket.SettingsPatch{
+		Tools: &websocket.ToolSettingsPatch{
+			AllowedPaths: &[]websocket.AllowedPath{{Path: "/tmp/x", Mode: "admin"}},
+		},
+	}); err == nil || !errors.Is(err, websocket.ErrInvalidSettings) {
+		t.Errorf("bad mode err = %v, want ErrInvalidSettings", err)
 	}
 }

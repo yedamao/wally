@@ -429,6 +429,72 @@ func TestFileToolsUnrestricted(t *testing.T) {
 	}
 }
 
+func TestFileToolsAndExecAllowedPaths(t *testing.T) {
+	ws := newWS(t)
+	roDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rwDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roFile := filepath.Join(roDir, "health.json")
+	if err := os.WriteFile(roFile, []byte("steps=9000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.AddAllowedPath(roDir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.AddAllowedPath(rwDir, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read-only mount: read_file and list_dir succeed; write_file and edit_file fail.
+	if res := run(t, NewReadFile(ws), map[string]any{"path": roFile}); res.IsError || res.Content != "1| steps=9000" {
+		t.Fatalf("read_file(ro) = %+v", res)
+	}
+	if res := run(t, NewListDir(ws), map[string]any{"path": roDir}); res.IsError || res.Content != "health.json" {
+		t.Fatalf("list_dir(ro) = %+v", res)
+	}
+	if res := run(t, NewWriteFile(ws), map[string]any{"path": filepath.Join(roDir, "new.txt"), "content": "x"}); !res.IsError || !strings.Contains(res.Content, "read-only") {
+		t.Errorf("write_file(ro) = %+v, want read-only error", res)
+	}
+	if res := run(t, NewEditFile(ws), map[string]any{"path": roFile, "old_string": "9000", "new_string": "1"}); !res.IsError || !strings.Contains(res.Content, "read-only") {
+		t.Errorf("edit_file(ro) = %+v, want read-only error", res)
+	}
+
+	// Read-write mount: write_file, edit_file, read_file, and list_dir all succeed.
+	rwFile := filepath.Join(rwDir, "notes", "daily.md")
+	if res := run(t, NewWriteFile(ws), map[string]any{"path": rwFile, "content": "hello\n"}); res.IsError {
+		t.Fatalf("write_file(rw) = %+v", res)
+	}
+	if res := run(t, NewEditFile(ws), map[string]any{"path": rwFile, "old_string": "hello", "new_string": "world"}); res.IsError {
+		t.Fatalf("edit_file(rw) = %+v", res)
+	}
+	if res := run(t, NewReadFile(ws), map[string]any{"path": rwFile}); res.IsError || res.Content != "1| world" {
+		t.Fatalf("read_file(rw) = %+v", res)
+	}
+
+	// Unsandboxed exec: allowed in RW mount, blocked in RO mount with helpful message.
+	execTool, err := NewExec(ws, ExecConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := run(t, execTool, map[string]any{"command": "cat " + rwFile}); res.IsError || !strings.Contains(res.Content, "world") {
+		t.Errorf("exec(rw) = %+v", res)
+	}
+	if res := run(t, execTool, map[string]any{"command": "cat " + roFile}); !res.IsError || !strings.Contains(res.Content, "read-only allowed path") {
+		t.Errorf("exec(ro) = %+v, want read-only block", res)
+	}
+	if res := run(t, execTool, map[string]any{"command": "pwd", "working_dir": rwDir}); res.IsError || !strings.Contains(res.Content, rwDir) {
+		t.Errorf("exec(working_dir=rw) = %+v", res)
+	}
+	if res := run(t, execTool, map[string]any{"command": "pwd", "working_dir": roDir}); !res.IsError || !strings.Contains(res.Content, "read-only allowed path") {
+		t.Errorf("exec(working_dir=ro) = %+v, want read-only block", res)
+	}
+}
+
 func TestListDirDoesNotFollowEscapingSymlinks(t *testing.T) {
 	ws := newWS(t)
 	outside := t.TempDir()

@@ -76,6 +76,14 @@ func TestParseSettingsPatch(t *testing.T) {
 	if _, err := ParseSettingsPatch([]byte(`{"tools":{"web_search":{"apiKey":"sk"}}}`)); err == nil || !strings.Contains(err.Error(), "config.json only") {
 		t.Errorf("web search key patch err = %v", err)
 	}
+	if p, err := ParseSettingsPatch([]byte(`{"tools":{"restrict_to_workspace":true,"allowed_paths":[{"path":"~/notes","mode":"ro"},{"path":"/tmp/vault","mode":"rw"}]}}`)); err != nil || p.Tools == nil ||
+		p.Tools.RestrictToWorkspace == nil || !*p.Tools.RestrictToWorkspace || p.Tools.AllowedPaths == nil ||
+		!slices.Equal(*p.Tools.AllowedPaths, []AllowedPath{{Path: "~/notes", Mode: "ro"}, {Path: "/tmp/vault", Mode: "rw"}}) {
+		t.Errorf("allowed paths patch = %+v, %v", p, err)
+	}
+	if p, err := ParseSettingsPatch([]byte(`{"tools":{"allowed_paths":[]}}`)); err != nil || p.Tools.AllowedPaths == nil || len(*p.Tools.AllowedPaths) != 0 {
+		t.Errorf("clearing allowed paths patch = %+v, %v", p, err)
+	}
 	if p, err := ParseSettingsPatch([]byte(`{"tools":{"ssrf_whitelist":[]}}`)); err != nil || p.Tools.SSRFWhitelist == nil || len(*p.Tools.SSRFWhitelist) != 0 {
 		t.Errorf("clearing ssrf whitelist patch = %+v, %v", p, err)
 	}
@@ -106,6 +114,10 @@ func TestParseSettingsPatch(t *testing.T) {
 		`{"tools":{"ssrf_whitelist":[null]}}`,
 		`{"tools":{"ssrf_whitelist":[1]}}`,
 		`{"tools":{"ssrf_whitelist":[{"cidr":"10.0.0.1"}]}}`,
+		`{"tools":{"restrict_to_workspace":"yes"}}`,
+		`{"tools":{"allowed_paths":null}}`,
+		`{"tools":{"allowed_paths":["/tmp"]}}`,
+		`{"tools":{"allowed_paths":[{"path":"/tmp","extra":1}]}}`,
 		`{"tools":{"exec_sandbox":null}}`,
 		`{"tools":{"image_generation":true}}`,
 		`{"tools":{"image_generation":{"enabled":"yes"}}}`,
@@ -175,7 +187,7 @@ func TestSettingsEndpoints(t *testing.T) {
 	}
 
 	code, body := do(http.MethodGet, "", "", "")
-	want := `{"settings":{"model":"m","provider":"auto","fallbackModels":[],"tools":{"exec":true,"web_fetch":false,"browser":false,"exec_sandbox":"",` +
+	want := `{"settings":{"model":"m","provider":"auto","fallbackModels":[],"tools":{"restrict_to_workspace":false,"allowed_paths":[],"exec":true,"web_fetch":false,"browser":false,"exec_sandbox":"",` +
 		`"image_generation":{"enabled":false,"provider":"","model":"","default_aspect_ratio":"","default_image_size":"","max_images_per_turn":0},"ssrf_whitelist":[],` +
 		`"web_search":{"provider":"","max_results":0,"timeout":0,"key_source":""},"web_fetch_provider":""},"channels":{}},` +
 		`"restart_required":[],"applied":[],"env_overrides":[],"choices":{"provider":[],"exec_sandbox":[],"image_generation_provider":[],"web_provider":[]}}` + "\n"

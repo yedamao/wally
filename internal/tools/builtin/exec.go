@@ -116,6 +116,7 @@ func buildExec(ws *security.Workspace, cfg ExecConfig, host sandbox.Host) (*Exec
 		cfg.Shell = "sh"
 	}
 	e := &Exec{ws: ws, cfg: cfg}
+	allowedRO, allowedRW := ws.AllowedRoots()
 	var extraRoots []string
 	if cfg.Sandbox != "" {
 		b, err := sandbox.Lookup(cfg.Sandbox)
@@ -129,9 +130,14 @@ func buildExec(ws *security.Workspace, cfg ExecConfig, host sandbox.Host) (*Exec
 			return nil, fmt.Errorf("exec tool: %w; refusing to run commands unsandboxed (set tools.exec.sandbox to \"\" to disable the sandbox)", err)
 		}
 		e.sb, e.sbProgram = b, program
-		e.cfg.SandboxROBinds = sandbox.NormalizeBinds(cfg.SandboxROBinds, ws.Root)
-		e.cfg.SandboxRWBinds = sandbox.NormalizeBinds(cfg.SandboxRWBinds, ws.Root)
+		e.cfg.SandboxROBinds = sandbox.NormalizeBinds(slices.Concat(cfg.SandboxROBinds, allowedRO), ws.Root)
+		e.cfg.SandboxRWBinds = sandbox.NormalizeBinds(slices.Concat(cfg.SandboxRWBinds, allowedRW), ws.Root)
 		extraRoots = slices.Concat(e.cfg.SandboxROBinds, e.cfg.SandboxRWBinds)
+	} else {
+		// Without an OS sandbox, ShellGuard cannot prevent a shell command from
+		// modifying files, so only read-write allowed paths are exposed to exec;
+		// read-only allowed paths remain accessible via read_file and list_dir.
+		extraRoots = slices.Clone(allowedRW)
 	}
 	guard, err := security.NewShellGuard(security.ShellGuardConfig{
 		DenyPatterns:  cfg.DenyPatterns,

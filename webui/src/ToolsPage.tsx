@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { getSettings, saveSettings, type ImageGenerationSettings, type Settings, type SettingsChoices, type WebSearchSettings } from "./api";
+import { getSettings, saveSettings, type AllowedPath, type ImageGenerationSettings, type Settings, type SettingsChoices, type WebSearchSettings } from "./api";
 import { Row, Switch } from "./FormControls";
 import { Icon } from "./Icon";
 import { RestartButton, RestartGateway } from "./RestartGateway";
@@ -34,7 +34,20 @@ export function ToolsPage() {
   useEffect(() => { void load(); }, [load]);
 
   const edit = (change: (settings: Settings) => Settings) => setDraft((current) => current ? change(current) : current);
-  const tool = (key: "exec" | "web_fetch" | "browser" | "exec_sandbox", value: boolean | string) => edit((settings) => ({ ...settings, tools: { ...settings.tools, [key]: value } }));
+  const tool = (key: "restrict_to_workspace" | "exec" | "web_fetch" | "browser" | "exec_sandbox", value: boolean | string) => edit((settings) => ({ ...settings, tools: { ...settings.tools, [key]: value } }));
+  const setAllowedPaths = (next: AllowedPath[]) => edit((settings) => ({ ...settings, tools: { ...settings.tools, allowed_paths: next } }));
+  const updateAllowedPath = (index: number, patch: Partial<AllowedPath>) => {
+    const list = draft?.tools.allowed_paths ?? [];
+    setAllowedPaths(list.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
+  };
+  const removeAllowedPath = (index: number) => {
+    const list = draft?.tools.allowed_paths ?? [];
+    setAllowedPaths(list.filter((_, i) => i !== index));
+  };
+  const addAllowedPath = () => {
+    const list = draft?.tools.allowed_paths ?? [];
+    setAllowedPaths([...list, { path: "", mode: "ro" }]);
+  };
   const image = <K extends keyof ImageGenerationSettings>(key: K, value: ImageGenerationSettings[K]) => edit((settings) => ({ ...settings, tools: { ...settings.tools, image_generation: { ...settings.tools.image_generation, [key]: value } } }));
   const search = <K extends keyof WebSearchSettings>(key: K, value: WebSearchSettings[K]) => edit((settings) => settings.tools.web_search ? ({ ...settings, tools: { ...settings.tools, web_search: { ...settings.tools.web_search, [key]: value } } }) : settings);
   const toolsPatch = () => {
@@ -45,6 +58,7 @@ export function ToolsPage() {
   const disabled = !draft || saving;
   const ig = draft?.tools.image_generation;
   const ws = draft?.tools.web_search;
+  const allowedPaths = draft?.tools.allowed_paths ?? [];
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -67,6 +81,51 @@ export function ToolsPage() {
     </div></header>
     <form id="tools-form" autoComplete="off" onSubmit={submit}>
       <fieldset id="tools-fields" className="settings-fieldset section-stack" disabled={disabled}>
+        <SettingsCard icon="file" title={t("tools.filesystemTitle")} help={t("tools.filesystemHelp")}>
+          <Row label={t("tools.restrictToWorkspace")} help={t("tools.restrictToWorkspaceHelp")} htmlFor="set-restrict-workspace">
+            <Switch id="set-restrict-workspace" label={t("tools.restrictToWorkspace")} checked={draft?.tools.restrict_to_workspace ?? true} onChange={(value) => tool("restrict_to_workspace", value)} />
+          </Row>
+          <Row label={t("tools.allowedPaths")} help={t("tools.allowedPathsHelp")} htmlFor="set-allowed-paths" top>
+            <div id="set-allowed-paths" className="allowed-paths">
+              {allowedPaths.map((entry, i) => (
+                <div key={i} className="allowed-path-row">
+                  <input
+                    className="input mono wide"
+                    type="text"
+                    spellCheck={false}
+                    placeholder={t("tools.allowedPathPlaceholder")}
+                    aria-label={t("tools.allowedPathInput", { n: i + 1 })}
+                    value={entry.path}
+                    onChange={(event) => updateAllowedPath(i, { path: event.target.value })}
+                  />
+                  <select
+                    className="select"
+                    aria-label={t("tools.allowedPathMode", { n: i + 1 })}
+                    value={entry.mode}
+                    onChange={(event) => updateAllowedPath(i, { mode: event.target.value === "rw" ? "rw" : "ro" })}
+                  >
+                    <option value="ro">{t("tools.modeRO")}</option>
+                    <option value="rw">{t("tools.modeRW")}</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn ghost icon-only"
+                    title={t("common.remove")}
+                    aria-label={t("tools.allowedPathRemove", { n: i + 1 })}
+                    onClick={() => removeAllowedPath(i)}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </div>
+              ))}
+              <div>
+                <button type="button" className="btn ghost" onClick={addAllowedPath}>
+                  <Icon name="plus" />{t("tools.addAllowedPath")}
+                </button>
+              </div>
+            </div>
+          </Row>
+        </SettingsCard>
         <SettingsCard icon="compose" title={t("tools.shellTitle")} help={t("tools.shellHelp")}>
           <Row label={t("tools.execTool")} help={t("tools.execHelp")} htmlFor="set-exec"><Switch id="set-exec" label={t("tools.execTool")} checked={draft?.tools.exec ?? false} onChange={(value) => tool("exec", value)} /></Row>
           <Row label={t("tools.execSandbox")} htmlFor="set-exec-sandbox"><select id="set-exec-sandbox" className="select" value={draft?.tools.exec_sandbox ?? ""} onChange={(event) => tool("exec_sandbox", event.target.value)}>{draft && withCurrent(choices.exec_sandbox, draft.tools.exec_sandbox).map((value) => <option key={value} value={value}>{value || t("common.none")}</option>)}</select></Row>

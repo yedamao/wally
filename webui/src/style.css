@@ -1085,6 +1085,12 @@ fieldset.form-card { margin: 0; padding: 0; min-width: 0; }
 }
 .tag-input input[type="text"]:focus { box-shadow: none; }
 
+.form-row .ctl > .allowed-paths { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.allowed-path-row { display: flex; gap: 6px; align-items: center; }
+.allowed-path-row .input { flex: 1; min-width: 180px; }
+.allowed-path-row .select { width: auto; min-width: 120px; }
+.allowed-path-row .btn.icon-only { padding: 6px 8px; }
+
 /* Page forms (cron, channels, models, providers, MCP add) */
 .cron-form {
   margin: 0 0 16px;

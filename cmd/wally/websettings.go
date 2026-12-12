@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -34,8 +35,10 @@ const maxFallbackModels = 16
 // entries of at most maxSSRFEntryLen bytes the change fits in the
 // settings body.
 const (
-	maxSSRFWhitelist = 64
-	maxSSRFEntryLen  = 64
+	maxSSRFWhitelist  = 64
+	maxSSRFEntryLen   = 64
+	maxAllowedPaths   = 64
+	maxAllowedPathLen = 1024
 )
 
 // ssrfWhitelistSetting is tools.ssrfWhitelist's dotted settings path.
@@ -183,10 +186,12 @@ func settingsOf(cfg *config.Config) websocket.Settings {
 		Provider:       d.Provider,
 		FallbackModels: make([]websocket.FallbackModel, 0, len(d.FallbackModels)),
 		Tools: websocket.ToolSettings{
-			Exec:        cfg.Tools.Exec.Enable,
-			WebFetch:    cfg.Tools.Web.Enable,
-			Browser:     cfg.Tools.Browser.Enable,
-			ExecSandbox: cfg.Tools.Exec.Sandbox,
+			RestrictToWorkspace: cfg.Tools.RestrictToWorkspace,
+			AllowedPaths:        allowedPathsOf(cfg.Tools.AllowedPaths),
+			Exec:                cfg.Tools.Exec.Enable,
+			WebFetch:            cfg.Tools.Web.Enable,
+			Browser:             cfg.Tools.Browser.Enable,
+			ExecSandbox:         cfg.Tools.Exec.Sandbox,
 			ImageGeneration: websocket.ImageGenerationSettings{
 				Enabled:            ig.Enabled,
 				Provider:           ig.Provider,
@@ -238,6 +243,8 @@ func settingsDiff(saved, running websocket.Settings) []string {
 	add("model", saved.Model != running.Model)
 	add("provider", saved.Provider != running.Provider)
 	add("fallbackModels", !slices.Equal(saved.FallbackModels, running.FallbackModels))
+	add("tools.restrict_to_workspace", saved.Tools.RestrictToWorkspace != running.Tools.RestrictToWorkspace)
+	add("tools.allowed_paths", !slices.Equal(saved.Tools.AllowedPaths, running.Tools.AllowedPaths))
 	add("tools.exec", saved.Tools.Exec != running.Tools.Exec)
 	add("tools.web_fetch", saved.Tools.WebFetch != running.Tools.WebFetch)
 	add("tools.browser", saved.Tools.Browser != running.Tools.Browser)
@@ -307,6 +314,16 @@ func applySettings(cfg *config.Config, p websocket.SettingsPatch) error {
 		d.FallbackModels = fbs
 	}
 	if t := p.Tools; t != nil {
+		if t.RestrictToWorkspace != nil {
+			cfg.Tools.RestrictToWorkspace = *t.RestrictToWorkspace
+		}
+		if t.AllowedPaths != nil {
+			list, err := checkAllowedPaths(*t.AllowedPaths)
+			if err != nil {
+				return err
+			}
+			cfg.Tools.AllowedPaths = list
+		}
 		if t.Exec != nil {
 			cfg.Tools.Exec.Enable = *t.Exec
 		}
@@ -631,4 +648,48 @@ func sandboxChoices() []string {
 		}
 	}
 	return names
+}
+
+func allowedPathsOf(in []config.AllowedPathConfig) []websocket.AllowedPath {
+	out := make([]websocket.AllowedPath, 0, len(in))
+	for _, ap := range in {
+		out = append(out, websocket.AllowedPath{Path: ap.Path, Mode: ap.EffectiveMode()})
+	}
+	return out
+}
+
+func checkAllowedPaths(in []websocket.AllowedPath) ([]config.AllowedPathConfig, error) {
+	if len(in) > maxAllowedPaths {
+		return nil, fmt.Errorf("tools.allowed_paths must have at most %d entries", maxAllowedPaths)
+	}
+	out := make([]config.AllowedPathConfig, 0, len(in))
+	seen := map[string]bool{}
+	for i, ap := range in {
+		p := strings.TrimSpace(ap.Path)
+		if p == "" {
+			return nil, fmt.Errorf("tools.allowed_paths[%d].path must not be empty", i)
+		}
+		if len(p) > maxAllowedPathLen {
+			return nil, fmt.Errorf("tools.allowed_paths[%d].path must be at most %d bytes", i, maxAllowedPathLen)
+		}
+		if strings.ContainsFunc(p, func(r rune) bool { return r == 0 || r == '\n' || r == '\r' }) {
+			return nil, fmt.Errorf("tools.allowed_paths[%d].path contains invalid control characters", i)
+		}
+		if !filepath.IsAbs(sandbox.ExpandPath(p)) {
+			return nil, fmt.Errorf("tools.allowed_paths[%d].path must be an absolute path, got %q", i, ap.Path)
+		}
+		mode := strings.ToLower(strings.TrimSpace(ap.Mode))
+		if mode == "" {
+			mode = "ro"
+		}
+		if mode != "ro" && mode != "rw" {
+			return nil, fmt.Errorf("tools.allowed_paths[%d].mode must be \"ro\" or \"rw\", got %q", i, ap.Mode)
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, config.AllowedPathConfig{Path: p, Mode: mode})
+	}
+	return out, nil
 }

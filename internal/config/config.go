@@ -216,14 +216,34 @@ func (p *ProvidersConfig) Get(name string) *ProviderConfig {
 	return nil
 }
 
+// AllowedPathConfig grants file tools (and, for "rw" or sandboxed exec, shell
+// commands) access to an extra directory outside the workspace when
+// RestrictToWorkspace is true.
+type AllowedPathConfig struct {
+	Path string `json:"path"`
+	// Mode is "ro" (read-only, default when omitted) or "rw" (read-write).
+	Mode string `json:"mode,omitempty"`
+}
+
+// EffectiveMode returns "rw" when Mode is "rw" and "ro" otherwise.
+func (a AllowedPathConfig) EffectiveMode() string {
+	if strings.TrimSpace(a.Mode) == "rw" {
+		return "rw"
+	}
+	return "ro"
+}
+
 // ToolsConfig configures the built-in tools.
 type ToolsConfig struct {
 	// RestrictToWorkspace confines file tools and the shell's paths to the
 	// workspace.
-	RestrictToWorkspace bool              `json:"restrictToWorkspace"`
-	Exec                ExecToolConfig    `json:"exec"`
-	Web                 WebToolConfig     `json:"web"`
-	Browser             BrowserToolConfig `json:"browser"`
+	RestrictToWorkspace bool `json:"restrictToWorkspace"`
+	// AllowedPaths lists extra directories outside the workspace that tools
+	// may access when RestrictToWorkspace is true.
+	AllowedPaths []AllowedPathConfig `json:"allowedPaths"`
+	Exec         ExecToolConfig      `json:"exec"`
+	Web          WebToolConfig       `json:"web"`
+	Browser      BrowserToolConfig   `json:"browser"`
 	// SSRFWhitelist lists CIDR ranges that web_fetch and MCP HTTP servers
 	// may reach although they are loopback, private, CGNAT or link-local
 	// (e.g. "100.64.0.0/10" for Tailscale). Prefer single hosts (/32).
@@ -361,6 +381,7 @@ func Default() *Config {
 		}},
 		Tools: ToolsConfig{
 			RestrictToWorkspace: true,
+			AllowedPaths:        []AllowedPathConfig{},
 			Exec: ExecToolConfig{Enable: true, Timeout: DefaultExecTimeout, DenyPatterns: []string{}, AllowPatterns: []string{}, AllowedEnvKeys: []string{},
 				SandboxRoBinds: []string{}, SandboxRwBinds: []string{}},
 			Web: WebToolConfig{Enable: true, FetchMaxBytes: DefaultFetchMaxBytes,
@@ -601,6 +622,17 @@ func (c *Config) Validate() error {
 		}
 		if strings.TrimSpace(fb.Model) == "" {
 			bad("agents.defaults.fallbackModels[%d].model must not be empty", i)
+		}
+	}
+	for i, ap := range c.Tools.AllowedPaths {
+		p := strings.TrimSpace(ap.Path)
+		if strings.ContainsRune(p, 0) {
+			bad("tools.allowedPaths[%d].path must not contain NUL bytes", i)
+		} else if !filepath.IsAbs(sandbox.ExpandPath(p)) {
+			bad("tools.allowedPaths[%d].path must be an absolute path, got %q", i, ap.Path)
+		}
+		if mode := strings.TrimSpace(ap.Mode); mode != "" && mode != "ro" && mode != "rw" {
+			bad("tools.allowedPaths[%d].mode must be \"ro\" or \"rw\", got %q", i, ap.Mode)
 		}
 	}
 	if c.Tools.Exec.Timeout < 0 {

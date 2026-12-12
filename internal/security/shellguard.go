@@ -164,7 +164,11 @@ func (g *ShellGuard) checkPaths(cmd, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("%w (cannot resolve working dir: %v)", ErrCommandBlocked, err)
 	}
-	if !g.workspace.Contains(realCwd) {
+	if !g.workspace.Contains(realCwd) &&
+		!slices.ContainsFunc(g.extraRoots, func(r string) bool { return IsWithin(realCwd, r) }) {
+		if g.workspace.IsReadOnlyAllowed(realCwd) {
+			return fmt.Errorf("%w (working dir is in a read-only allowed path; use read_file/list_dir or enable tools.exec.sandbox)", ErrCommandBlocked)
+		}
 		return fmt.Errorf("%w (working dir outside workspace).%s", ErrCommandBlocked, boundaryNote)
 	}
 	if parentRef.MatchString(cmd) {
@@ -206,6 +210,9 @@ func (g *ShellGuard) checkPaths(cmd, cwd string) error {
 		}
 		if !IsWithin(real, realCwd) && !g.workspace.Contains(real) &&
 			!slices.ContainsFunc(g.extraRoots, func(root string) bool { return IsWithin(real, root) }) {
+			if g.workspace.IsReadOnlyAllowed(real) {
+				return fmt.Errorf("%w (path %s is in a read-only allowed path; use read_file/list_dir or enable tools.exec.sandbox)", ErrCommandBlocked, raw)
+			}
 			return fmt.Errorf("%w (path outside working dir: %s).%s", ErrCommandBlocked, raw, boundaryNote)
 		}
 	}
