@@ -206,6 +206,42 @@ func (g *gitStore) run(ctx context.Context, bin string, args ...string) (string,
 	return stdout.String(), nil
 }
 
+// recentCommits returns up to limit recent commits from the workspace's
+// own git repository (if one exists at the workspace root). Missing git,
+// missing repo, or empty history return nil rather than an error.
+func (g *gitStore) recentCommits(ctx context.Context, limit int) []DreamCommit {
+	if limit <= 0 {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(g.workspace, ".git")); err != nil {
+		return nil
+	}
+	bin, err := g.lookPath()
+	if err != nil {
+		return nil
+	}
+	out, err := g.run(ctx, bin, "log", fmt.Sprintf("-n%d", limit), "--format=%h\t%cI\t%s")
+	if err != nil {
+		return nil
+	}
+	var commits []DreamCommit
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		commits = append(commits, DreamCommit{
+			Hash:      parts[0],
+			Timestamp: parts[1],
+			Subject:   parts[2],
+		})
+	}
+	return commits
+}
+
 // isTracked reports whether the NUL-separated ls-files output lists p or a
 // file below it.
 func isTracked(lsFiles, p string) bool {

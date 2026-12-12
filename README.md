@@ -6,8 +6,10 @@ API, keeps persistent conversations, can read and edit files, run shell
 commands and fetch web pages inside a workspace directory, and can use the
 tools of any [MCP](https://modelcontextprotocol.io) server.
 
-It is a single static binary. Its only dependencies outside the Go
-standard library are a pure-Go SQLite driver and the official MCP Go SDK.
+It is a single static binary. Its direct dependencies outside the Go
+standard library are a pure-Go SQLite driver (`modernc.org/sqlite`), the
+official MCP Go SDK, a WebSocket library (`coder/websocket`),
+`playwright-go` (for the opt-in browser tool), and `golang.org/x/{oauth2,sys}`.
 
 ## Status
 
@@ -19,7 +21,8 @@ standard library are a pure-Go SQLite driver and the official MCP Go SDK.
 - Agent: model/tool loop with an iteration cap, concurrent read-only tools,
   and recovery from truncated or empty responses.
 - Tools: `read_file`, `write_file`, `edit_file`, `list_dir`, `exec`,
-  `web_fetch`, `web_search` (opt-in; DeepSeek Search API, see
+  `memory_recall` (full-text search across SQLite sessions, `memory/history.jsonl`,
+  and workspace memory/profile files), `web_fetch`, `web_search` (opt-in; DeepSeek Search API, see
   [Web search](#web-search-deepseek)), `message` (send a message with
   workspace files or http(s) URLs attached), `generate_image` (opt-in; OpenRouter or OpenAI images
   saved to the workspace, see [docs/image-generation.md](docs/image-generation.md)).
@@ -31,12 +34,12 @@ standard library are a pure-Go SQLite driver and the official MCP Go SDK.
 - History consolidation (phase 2, part 1): when a conversation outgrows
   `maxHistoryMessages` or the context window, its oldest turns are
   summarized into `memory/history.jsonl` instead of being dropped.
-- Long-term memory (phase 2, part 2): `nanobot dream` folds those
+- Long-term memory (phase 2, part 2): `wally dream` folds those
   summaries into `SOUL.md`, `USER.md`, `memory/MEMORY.md` and `skills/`,
   commits the change to git and trims the archive.
 - MCP client (phase 2, part 3): tools of stdio, streamable HTTP and SSE
   servers appear as `mcp_<server>_<tool>`.
-- Gateway (phase 3, part 1): `nanobot gateway` runs the agent as a
+- Gateway (phase 3, part 1): `wally gateway` runs the agent as a
   long-running process behind the enabled chat channels, with a health
   endpoint and graceful shutdown.
 - Scheduled jobs (phase 3, part 2): the agent's `cron` tool schedules
@@ -45,15 +48,15 @@ standard library are a pure-Go SQLite driver and the official MCP Go SDK.
   gateway runs them and delivers the replies there. The gateway also runs
   Dream every two hours, and the heartbeat (the tasks in `HEARTBEAT.md`)
   every 30 minutes, telling you only what is worth telling.
-- OpenAI-compatible API (phase 3, part 3): `nanobot serve` (or the
+- OpenAI-compatible API (phase 3, part 3): `wally serve` (or the
   gateway with `api.enabled`) answers `POST /v1/chat/completions` with a
   full agent turn, tools included, in a server-side session; SSE
   streaming, optional bearer token.
 - Telegram (phase 3, part 4): the first chat channel. The gateway
   long-polls the Bot API; senders are allowed by `allowFrom` or paired
-  with a one-time code approved through `nanobot pairing approve`.
+  with a one-time code approved through `wally pairing approve`.
 - WeChat (phase 3, part 5): personal WeChat through Tencent's iLink bot
-  API. `nanobot channels login weixin` logs in with a QR code; the
+  API. `wally channels login weixin` logs in with a QR code; the
   gateway long-polls for messages and replies with text and files, with
   the same `allowFrom`/pairing access control as Telegram.
 - CLI: `onboard`, `agent` (interactive or one-shot), `gateway`, `serve`,
@@ -68,11 +71,12 @@ standard library are a pure-Go SQLite driver and the official MCP Go SDK.
   streams replies (and thinking), media upload/preview, status/settings,
   plus **Cron** (list/run/create/edit/enable/remove; system jobs protected),
   **Channels** (with pairing approve/deny/revoke), **Skills**
-  (enable/disable, install bundled, delete) and **MCP** (list with live
+  (enable/disable, install bundled, delete), **Memory** (full-text recall
+  search, curated file editor, Dream history), and **MCP** (list with live
   state, add stdio/HTTP, enable/disable, remove; restart to apply),
   **Models** and **Providers** (set/clear API keys, never shown back;
   edit endpoints) pages.
-  `nanobot webui` enables it, attaches or starts a
+  `wally webui` enables it, attaches or starts a
   shared on-demand gateway (lease), and opens the browser;
   `gateway --background` makes that gateway persistent, and
   `gateway service install` a LaunchAgent or systemd user service.
@@ -94,12 +98,12 @@ Requires Go 1.26+.
 go build -o bin/wally ./cmd/wally
 ln -sfn wally bin/nanobot       # compatibility for existing scripts/services
 
-bin/nanobot onboard          # writes ~/.wally/config.json and the workspace
-$EDITOR ~/.wally/config.json   # add an API key (or use an env var, below)
-bin/nanobot status           # check what will be used (keys are never printed)
+bin/wally onboard               # writes ~/.wally/config.json and the workspace
+$EDITOR ~/.wally/config.json    # add an API key (or use an env var, below)
+bin/wally status                # check what will be used (keys are never printed)
 
-bin/nanobot agent -m "What files are in my workspace?"   # one-shot
-bin/nanobot agent                                        # interactive
+bin/wally agent -m "What files are in my workspace?"   # one-shot
+bin/wally agent                                        # interactive
 ```
 
 In interactive mode, Ctrl-C cancels the current reply (or exits when idle),
@@ -114,13 +118,13 @@ Generate and install a completion script for your shell:
 
 ```sh
 # Bash (Homebrew on macOS)
-nanobot completion bash > "$(brew --prefix)/etc/bash_completion.d/nanobot"
+wally completion bash > "$(brew --prefix)/etc/bash_completion.d/wally"
 # Zsh
-nanobot completion zsh > "${fpath[1]}/_nanobot"
+wally completion zsh > "${fpath[1]}/_wally"
 # Fish
-nanobot completion fish > ~/.config/fish/completions/nanobot.fish
+wally completion fish > ~/.config/fish/completions/wally.fish
 # PowerShell
-nanobot completion powershell | Out-File -Append $PROFILE
+wally completion powershell | Out-File -Append $PROFILE
 ```
 
 The scripts complete `wally` and the compatibility name `nanobot`.
@@ -219,11 +223,11 @@ The workspace may contain `AGENTS.md` (instructions), `SOUL.md`
 (personality), `USER.md` (about you) and `memory/MEMORY.md` (long-term
 memory); they are added to the system prompt, except `AGENTS.md`,
 `USER.md` and `MEMORY.md` while they are still the untouched templates
-`nanobot onboard` creates. `nanobot onboard` also writes `HEARTBEAT.md`,
+`wally onboard` creates. `wally onboard` also writes `HEARTBEAT.md`,
 the heartbeat's task list (see [Heartbeat](#heartbeat)), which is not
 part of the system prompt. Sessions are stored in a SQLite database,
 `~/.wally/sessions/<workspace id>/sessions.sqlite3` (the ID is a hash
-of the workspace path; `nanobot status` prints the full path), next to the
+of the workspace path; `wally status` prints the full path), next to the
 config file and outside the workspace. Session files from older versions
 (`~/.wally/sessions/*.jsonl`) are imported the first time the
 database is opened and renamed to `*.jsonl.migrated`. If another process
@@ -251,7 +255,7 @@ tries again. The shell guard refuses commands that write to
 
 ### Long-term memory (Dream)
 
-`nanobot dream` turns the archived summaries into durable memory, like
+`wally dream` turns the archived summaries into durable memory, like
 nanobot's Dream job. Each run reads up to `dream.batchEntries` entries of
 `memory/history.jsonl` newer than `memory/.dream_cursor` and gives them to
 one agent turn (not saved as a session) whose only tools are `read_file`
@@ -274,16 +278,39 @@ instructions can be replaced by writing `<workspace>/prompts/dream.md`.
   `dream.maxHistoryEntries` entries (0 disables this). Entries Dream has
   not processed yet are always kept.
 
-`nanobot gateway` runs Dream on a schedule, as the protected cron job
+`wally gateway` runs Dream on a schedule, as the protected cron job
 `dream`: every `dream.intervalH` hours (default 2, like nanobot), or at
 the times of `dream.cron` (a 5-field cron expression in the host's local
 time zone) when that is set. `"intervalH": 0` with no `cron` turns the
 schedule off. A pass with no new history entries does not call the
-model. Without the gateway, run `nanobot dream` from your system's cron
+model. Without the gateway, run `wally dream` from your system's cron
 or a timer instead.
 
 Runs that overlap are refused, and history appends from a running agent
 are safe while Dream trims the file.
+
+### Memory recall
+
+The read-only `memory_recall` tool searches across three sources in one
+call (supporting both English and CJK queries):
+
+- **Past sessions (`sessions`):** full-text SQLite FTS5 search over all
+  stored user and assistant messages (including older turns consolidated
+  past `last_consolidated`), returning surrounding context messages.
+  Existing session databases are automatically upgraded and backfilled
+  on open.
+- **History archive (`history`):** searches consolidated summaries in
+  `memory/history.jsonl`.
+- **Workspace memory files (`files`):** searches markdown sections in
+  `memory/MEMORY.md`, `USER.md`, `SOUL.md`, `AGENTS.md`, `HEARTBEAT.md`,
+  `memory/*.md`, and `skills/*/SKILL.md`.
+
+Results can be filtered by `source` (`all`, `sessions`, `history`,
+`files`), `session_key` (or `"current"` for the active chat), `since`
+(`YYYY-MM-DD` or RFC 3339), and `limit`. The WebUI's **Memory** page
+(`#/memory`) exposes the same search alongside an editor for curated
+memory files (`MEMORY.md`, `USER.md`, `SOUL.md`, `HEARTBEAT.md`) and
+recent Dream history.
 
 ### Sending files (message tool)
 
@@ -311,7 +338,7 @@ whose thread and reply target the message keeps; a message to another
 chat carries none of them. When the tool has answered the current chat,
 chat apps do not get the turn's final reply as a second message; the
 same holds for a cron job that used the tool to answer its chat. The
-tool only works under `nanobot gateway`; heartbeat runs acknowledge its
+tool only works under `wally gateway`; heartbeat runs acknowledge its
 sends without delivering them, so only replies that pass the heartbeat
 check reach you.
 
@@ -424,7 +451,7 @@ characters) in `jobs.json`; the WebUI Cron page shows them under
 **History**. Full replies stay in the chat's session; there are no
 per-run audit files.
 
-`nanobot agent` offers the tool as well, but only the gateway runs jobs.
+`wally agent` offers the tool as well, but only the gateway runs jobs.
 A job created from the CLI runs in the `cli:direct` session; there is no
 channel to send its reply to, so it only shows up in that session's
 history.
@@ -432,9 +459,9 @@ history.
 Manage jobs from the shell:
 
 ```sh
-nanobot cron list [--all]      # --all includes disabled jobs
-nanobot cron remove <id>
-nanobot cron run <id> [--force]
+wally cron list [--all]        # --all includes disabled jobs
+wally cron remove <id>
+wally cron run <id> [--force]
 ```
 
 `list` and `remove` only read and write `jobs.json` and need no API key.
@@ -461,7 +488,7 @@ they are done.
 - If build/status.txt says FAILED, tell me which step failed.
 ```
 
-While `gateway.heartbeat.enabled` is true (the default), `nanobot gateway`
+While `gateway.heartbeat.enabled` is true (the default), `wally gateway`
 runs the protected cron job `heartbeat` every `gateway.heartbeat.intervalS`
 seconds (default 1800, like nanobot) and prints `Heartbeat: every 30m` at
 startup (`Heartbeat: disabled` otherwise). Each run:
@@ -479,7 +506,7 @@ startup (`Heartbeat: disabled` otherwise). Each run:
    chat's history so you can reply to it.
 
 The check's instructions can be replaced by writing
-`<workspace>/prompts/evaluator.md`. `nanobot cron run heartbeat` does one
+`<workspace>/prompts/evaluator.md`. `wally cron run heartbeat` does one
 run from the shell, picking the most recent chat of any channel, and
 prints the reply instead of sending it when the check lets it through. The
 heartbeat settings live in the config file only; the WebUI settings panel
@@ -538,16 +565,16 @@ its start and ends in a short hash. The description starts with
 read-only tools. Text results come back as text; images, audio and binary
 resources as a short placeholder such as `[image: image/png, 5120 bytes]`.
 
-`nanobot agent` connects to every enabled server at startup, concurrently
+`wally agent` connects to every enabled server at startup, concurrently
 and with a 30-second limit each. A server that fails is skipped; the rest
 work. Interactive mode prints a summary to stderr, for example
 `MCP: filesystem connected (11 tools), github failed: connect: ...`
 (one-shot mode only with `--verbose`, which also shows the servers'
 stderr). If a server dies mid-session, the next call to one of its tools
-reconnects once and retries. `nanobot status` lists the configured
-servers without connecting; `nanobot status --mcp` connects, reports
+reconnects once and retries. `wally status` lists the configured
+servers without connecting; `wally status --mcp` connects, reports
 each server's state and tool count or error, and disconnects.
-`nanobot dream` never uses MCP tools.
+`wally dream` never uses MCP tools.
 
 MCP resources and prompts are not exposed yet.
 
@@ -574,7 +601,7 @@ name and URL, never in the config; they are refreshed when they expire.
 After a sign-in the running gateway connects the server right away, no
 restart needed.
 
-Background connections (gateway start, `nanobot agent`, `status --mcp`)
+Background connections (gateway start, `wally agent`, `status --mcp`)
 never open a browser: a server without credentials shows **needs
 sign-in** (`authorization_required`) and is skipped, and one whose
 refresh token the authorization server refuses drops its tokens and
@@ -696,8 +723,8 @@ proxy, in which case the URL is checked locally and the proxy connects.
 
 ### Gateway
 
-`nanobot gateway` is the always-on mode: it builds the agent exactly as
-`nanobot agent` does (same config, workspace, sessions and MCP servers),
+`wally gateway` is the always-on mode: it builds the agent exactly as
+`wally agent` does (same config, workspace, sessions and MCP servers),
 starts the chat channels enabled under `channels`, and answers their
 messages until it is stopped. Each chat is its own session
 (`<channel>:<chat id>`); chats run in parallel, messages within a chat in
@@ -737,24 +764,24 @@ Wally does not know is an error at startup. The channels so far are
   in that order and exits with status 0. Sending the signal again exits
   immediately with status 1.
 
-`nanobot status` shows the health address and which channels are
+`wally status` shows the health address and which channels are
 enabled (never their settings, which hold tokens; for Telegram it says
 whether the token is set and where from, for WeChat whether it is logged
 in).
 
 #### Running as an OS service
 
-`nanobot gateway --background` detaches a gateway from the terminal, but
+`wally gateway --background` detaches a gateway from the terminal, but
 it ends at logout or reboot. To keep one running, install it as a macOS
 LaunchAgent or a systemd user service:
 
 ```sh
-nanobot gateway service install --dry-run   # print the plist/unit and commands
-nanobot gateway service install             # write, load, enable and start it
-nanobot gateway service status
-nanobot gateway service stop                # until the next login, or:
-nanobot gateway service start
-nanobot gateway service uninstall
+wally gateway service install --dry-run   # print the plist/unit and commands
+wally gateway service install             # write, load, enable and start it
+wally gateway service status
+wally gateway service stop                # until the next login, or:
+wally gateway service start
+wally gateway service uninstall
 ```
 
 (`gateway install-service` and `gateway uninstall-service` are aliases,
@@ -762,7 +789,7 @@ nanobot's names.) Install from a built binary (`go build` or
 `go install`), not `go run`: the service runs the binary it was installed
 from, by absolute path.
 
-- **What it runs.** A **foreground** `nanobot gateway --config <abs path>
+- **What it runs.** A **foreground** `wally gateway --config <abs path>
   [--workspace <dir>] [--host <addr>] --port <n> [--verbose]`, never
   `--background`: the service manager supervises it. The port must be
   fixed (`gateway.port` or `--port`; 0 is refused). The working directory
@@ -789,10 +816,10 @@ from, by absolute path.
 - **Existing gateways.** `install` (unless `--no-start`) and `start`
   refuse while a gateway for the config already runs (foreground or
   `--background`) or anything listens on the port; they never stop it.
-  Stop it first (`nanobot gateway status`, `nanobot gateway stop`).
+  Stop it first (`wally gateway status`, `wally gateway stop`).
   Reinstalling over the service's own gateway restarts it.
 - **With the other commands.** The service gateway records itself as a
-  foreground gateway, so `gateway status` shows it and `nanobot webui`
+  foreground gateway, so `gateway status` shows it and `wally webui`
   attaches to it. `gateway restart` refuses it (foreground); use
   `gateway service stop` and `start`, or reinstall. `gateway stop` ends it
   with a clean exit: launchd leaves it stopped (until the next login or
@@ -806,7 +833,7 @@ from, by absolute path.
 ### Telegram
 
 Create a bot with [@BotFather](https://t.me/BotFather), then enable the
-channel and run `nanobot gateway`:
+channel and run `wally gateway`:
 
 ```json
 {
@@ -840,10 +867,10 @@ apply.
   gateway. Approve it on the host:
 
   ```sh
-  nanobot pairing list            # pending codes and approved senders
-  nanobot pairing approve ABCD-EFGH
-  nanobot pairing deny ABCD-EFGH
-  nanobot pairing revoke telegram 123456789
+  wally pairing list            # pending codes and approved senders
+  wally pairing approve ABCD-EFGH
+  wally pairing deny ABCD-EFGH
+  wally pairing revoke telegram 123456789
   ```
 
   Approvals are stored by user ID in `pairing.json` next to the config
@@ -932,13 +959,13 @@ Enable the channel, log in, then run the gateway:
 ```
 
 ```sh
-nanobot channels login weixin    # prints a QR code link; scan it with WeChat
-nanobot gateway
+wally channels login weixin    # prints a QR code link; scan it with WeChat
+wally gateway
 ```
 
 Multiple personal WeChat accounts can use named channel keys such as
 `channels.weixin.work`. Log each one in with its full key, for example
-`nanobot channels login weixin.work`; its login is saved separately in
+`wally channels login weixin.work`; its login is saved separately in
 `state/weixin.work/account.json`. The bare `weixin` key continues to use
 `state/weixin/account.json`.
 
@@ -965,8 +992,8 @@ replaced exactly that token.
 - **Who may talk to the bot.** As for Telegram: `allowFrom` lists iLink
   user IDs (as the gateway logs them, `sender=...`) or `"*"`; with an
   empty list a stranger who writes in a private chat gets
-  a pairing code to approve with `nanobot pairing approve <code>`
-  (`nanobot pairing revoke weixin <user id>` undoes it). Group chats
+  a pairing code to approve with `wally pairing approve <code>`
+  (`wally pairing revoke weixin <user id>` undoes it). Group chats
   (`...@chatroom`) get no code.
 - **Sessions.** Each user is a session `weixin:<user id>`.
 - **Messages.** Text is handled, with quoted messages prefixed as
@@ -1012,7 +1039,7 @@ binary, so running it needs no Node. One command sets it up and opens
 it:
 
 ```sh
-bin/nanobot webui
+bin/wally webui
 # WebUI setup will update ~/.wally/config.json: enable channels.websocket.
 # Set up WebUI? [y/N] y
 # Starting the gateway...
@@ -1034,7 +1061,7 @@ open macos/dist/Wally.app
 The AppKit app runs `wally webui --yes --no-open`, embeds (or finds) the
 CLI, and loads `/ui/` in `WKWebView`. Details: [macos/README.md](macos/README.md).
 
-`nanobot webui` enables `channels.websocket` in the config (asking
+`wally webui` enables `channels.websocket` in the config (asking
 first; `--yes`/`-y` skips the question, and without a terminal it is
 required), then **attaches** to a gateway already serving the WebUI on
 `gateway.host:gateway.port`, or **starts one on demand** through a
@@ -1042,7 +1069,7 @@ shared client lease (state under the config's `run/` and `logs/`),
 waits for `/healthz` and `/ui/`, and opens the browser (`--no-open`
 doesn't). Ctrl-C releases the lease: an on-demand gateway stops when
 the last local client exits; a gateway started with
-`nanobot gateway --background` stays up until `nanobot gateway stop`.
+`wally gateway --background` stays up until `wally gateway stop`.
 An unmanaged gateway (no state file) is left alone on exit. With no
 config file it creates one (and the workspace) after the same
 confirmation.
@@ -1050,23 +1077,23 @@ confirmation.
 - **Port.** The WebUI lives on the gateway's port; there is no separate
   UI port. `--port`/`-p` (or `--gateway-port`, accepted for nanobot
   parity; the two must agree) sets `gateway.port` and saves it.
-- **Background gateway.** `nanobot gateway --background` detaches a
-  persistent gateway for this config; `nanobot gateway status`,
+- **Background gateway.** `wally gateway --background` detaches a
+  persistent gateway for this config; `wally gateway status`,
   `stop`, `restart` and `logs --tail N` manage it. Paths are
   `<config-dir>/run/gateway.json` and `<config-dir>/logs/gateway.log`
   (a suffix is added for non-default configs/workspaces).
 - **Restart from the page.** When a saved change shows **restart
   required** (Models, Providers, MCP, the Status dialog), a **Restart
   gateway** button appears if the gateway is background-managed
-  (`nanobot gateway --background`, or the on-demand one `nanobot webui`
+  (`wally gateway --background`, or the on-demand one `wally webui`
   starts). `GET /ui/gateway` reports `launch_mode`, `lifetime` and
   `restart_available` (with `restart_unavailable_reason` otherwise);
   `POST /ui/gateway/restart` (same-origin) answers 202 and hands the
-  restart to a detached `nanobot gateway restart` with the same config,
+  restart to a detached `wally gateway restart` with the same config,
   workspace, `--host` and port, which keeps the lifetime; the page
-  reloads once the new gateway answers. A foreground `nanobot gateway`
+  reloads once the new gateway answers. A foreground `wally gateway`
   gets 409: restart it in its terminal, or stop it and run
-  `nanobot gateway --background`.
+  `wally gateway --background`.
 - **Errors, not guesses.** If something other than a Wally gateway
   holds the port, or a gateway runs there without the WebUI, it says so
   and exits.
@@ -1082,7 +1109,7 @@ confirmation.
   gateway; it needs Node, `npm install` in `webui/`, and the source
   checkout (run it inside the repo, or set `WALLY_WEBUI_DIR`).
 - **`--background`** on `webui` is deprecated: run
-  `nanobot gateway --background`, then `nanobot webui`.
+  `wally gateway --background`, then `wally webui`.
 - `--config`/`-c` and `--workspace`/`-w` work as for the other commands;
   `--verbose` passes on to a started gateway.
 
@@ -1098,7 +1125,7 @@ Or enable it by hand and start the gateway yourself:
 ```
 
 ```sh
-bin/nanobot gateway
+bin/wally gateway
 # Wally gateway ...
 # Health endpoint: http://127.0.0.1:18790/healthz
 # WebUI: http://127.0.0.1:18790/
@@ -1187,7 +1214,7 @@ and press Enter. Each reply is a full agent turn, tools included.
 - **Channels & pairing.** The **Channels** page shows configured channel
   status from `GET /ui/status`, pending pairing codes with Approve/Deny,
   and approved senders with Revoke — the same store as
-  `nanobot pairing`. No channel tokens or secrets appear in the JSON.
+  `wally pairing`. No channel tokens or secrets appear in the JSON.
 - **Channel settings.** The same page has a form each for Telegram and
   WeChat (whether or not `config.json` has their section yet): enable,
   set or clear the token, `allowFrom` (comma-separated; `*` allows
@@ -1205,7 +1232,7 @@ and press Enter. Each reply is a full agent turn, tools included.
   /ui/channels/config/telegram/test`, `{"token"?}` never saved) asks
   Telegram's `getMe` and reports `ok` with the bot's username,
   `rejected`, `not_configured` or `error`. WeChat still logs in with
-  `nanobot channels login weixin` (its Test answers `unsupported`): there
+  `wally channels login weixin` (its Test answers `unsupported`): there
   is no in-browser QR login. The WeChat card shows the saved login's
   state (`login` in the GET: `loggedIn`, `botId`, `userId`, the
   assigned `baseUrl`, `statePath`, never the token, cursor or context
@@ -1240,7 +1267,7 @@ and press Enter. Each reply is a full agent turn, tools included.
   `{"version":"0.1.0-dev","go":"go1.26.0","started_at":"2026-10-25T09:00:00Z","uptime_seconds":3600,"model":"claude-opus-4-5","provider":"anthropic","workspace":"workspace","channels":[{"name":"websocket","enabled":true,"running":true}],"api_enabled":false,"tools":{"exec":true,"web_fetch":true}}`.
   `provider` is the resolved preset's name, `workspace` the directory's
   base name, and `channels` every configured channel with its `enabled`
-  flag and whether it is running. Like `nanobot status` it never holds
+  flag and whether it is running. Like `wally status` it never holds
   API keys, tokens, `allowFrom` lists, environment values or full paths.
   It is a snapshot of the config the gateway started with, so it does
   not change when settings are saved.
@@ -1304,12 +1331,12 @@ and press Enter. Each reply is a full agent turn, tools included.
   channel's other keys, such as its token, are kept) and writes it back
   atomically with mode 0600, so keys, tokens and every other setting
   survive; values from the environment are never written. The file is
-  rewritten in full, with defaults filled in, as `nanobot onboard` does.
+  rewritten in full, with defaults filled in, as `wally onboard` does.
   Keys, tokens, allow lists, MCP servers and the rest stay in
   `config.json`. The sign-in secrets (`token`, `tokenIssueSecret`) are
   never in the view and cannot be set through it. Disabling the
   `websocket` channel asks first: the page is gone after the restart.
-- **Progress.** While a reply is due the page shows a muted "nanobot is
+- **Progress.** While a reply is due the page shows a muted "Wally is
   thinking…" bubble. As each tool call starts the server sends a
   `progress` frame with a short hint (`read …/notes/todo.md`,
   `$ go test ./...`, `fetch https://…`, `github::list_issues("a/b")`) and
@@ -1459,7 +1486,7 @@ beyond loopback **and** give the channel a sign-in secret:
 }
 ```
 
-`nanobot webui --host 0.0.0.0` writes both for you (it generates the
+`wally webui --host 0.0.0.0` writes both for you (it generates the
 secret and does not print it; read it from the config). `token` works
 the same as `tokenIssueSecret` (either one is accepted when both are
 set), and nanobot's `token_issue_secret` spelling is accepted too.
@@ -1534,7 +1561,7 @@ CSP (`default-src 'self'; img-src 'self'`). `npm run dev` serves the app with ho
 on `http://localhost:5173/ui/` and proxies `/ws` and
 `/ui/{chats,status,settings,media,upload,auth,login,logout}` to a gateway already
 running on `127.0.0.1:18790`, or on `$WALLY_GATEWAY_URL` if set
-(`nanobot webui --dev` sets it and starts the gateway if needed); the
+(`wally webui --dev` sets it and starts the gateway if needed); the
 gateway itself never serves the dev server. The dev server listens on
 loopback, so its proxied requests count as local.
 
@@ -1546,11 +1573,11 @@ it. Each request is a full agent turn (tools, MCP servers, memory), not a
 bare model call.
 
 ```sh
-nanobot serve                          # 127.0.0.1:8900
-nanobot serve --port 9000 --timeout 300
+wally serve                          # 127.0.0.1:8900
+wally serve --port 9000 --timeout 300
 ```
 
-`nanobot serve` runs only the API (no chat channels, no scheduled jobs).
+`wally serve` runs only the API (no chat channels, no scheduled jobs).
 To run it inside the gateway instead, set `"api": {"enabled": true}`;
 the gateway then serves it next to the channels and the health endpoint.
 
@@ -1562,7 +1589,7 @@ the gateway then serves it next to the channels and the health endpoint.
 
 | Key | Meaning |
 |-----|---------|
-| `enabled` | Also run the API inside `nanobot gateway` (default `false`). `nanobot serve` ignores it. |
+| `enabled` | Also run the API inside `wally gateway` (default `false`). `wally serve` ignores it. |
 | `host`, `port` | Where the API listens (default `127.0.0.1:8900`, nanobot's). `serve --host/--port` override them; port 0 picks a free port. |
 | `timeout` | Seconds one request's turn may take (default 120; `serve --timeout`). |
 | `apiKey` | When set, every route but `/health` requires `Authorization: Bearer <apiKey>`. `WALLY_API_KEY` overrides it. |
@@ -1754,7 +1781,7 @@ behalf. Treat it like giving someone a shell.
   `channels.websocket.tokenIssueSecret` (or `token`), which is required
   before the gateway listens beyond loopback. That traffic is plain
   HTTP, so keep a LAN-exposed WebUI on a network you trust. The secrets
-  are never shown by `/ui/settings` or printed by `nanobot webui`.
+  are never shown by `/ui/settings` or printed by `wally webui`.
   Whoever may use the WebUI can also download any non-hidden workspace
   file through `/ui/media/` and add files under `uploads/`; nothing
   outside the workspace is served.
@@ -1804,7 +1831,7 @@ behalf. Treat it like giving someone a shell.
   guard. The sandbox **fails closed**: if the backend is unknown, built
   for another OS, missing, or cannot start a sandboxed process (for
   example without unprivileged user namespaces), Wally refuses to
-  start instead of running commands unsandboxed. `nanobot status` shows
+  start instead of running commands unsandboxed. `wally status` shows
   whether the configured sandbox is usable.
 - `web_fetch`, MCP HTTP/SSE clients and remote media URLs (Telegram's
   check before the Bot API fetches them, WeChat's download) refuse
@@ -1815,11 +1842,11 @@ behalf. Treat it like giving someone a shell.
   Fetched content is marked as untrusted data for the model.
 - The config file and session database are written with mode `0600`
   (its directory `0700`).
-  `nanobot status` reports which keys are set, never their values.
+  `wally status` reports which keys are set, never their values.
 - MCP servers are code you chose to run, with your privileges; Wally
   does not sandbox them. Stdio servers get a minimal environment (`HOME`,
   `PATH`, `SHELL`, `TERM`, `USER`, locale and temp variables) plus their
-  `env`, never the agent's API keys. `nanobot status` shows MCP `env` and
+  `env`, never the agent's API keys. `wally status` shows MCP `env` and
   `headers` names but never their values, counts `args` instead of
   printing them, and shows only the scheme and host of URLs; connection
   errors have configured secrets replaced with `[redacted]`. MCP HTTP URLs

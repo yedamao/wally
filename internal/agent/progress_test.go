@@ -25,6 +25,7 @@ func TestToolHint(t *testing.T) {
 		{"exec", `{"command":"` + long + `"}`, "$ " + strings.Repeat("x", 39) + "…"},
 		{"web_fetch", `{"url":"https://example.com/a"}`, "fetch https://example.com/a"},
 		{"web_search", `{"query":"go generics"}`, `search "go generics"`},
+		{"memory_recall", `{"query":"dentist"}`, `recall "dentist"`},
 		{"read_file", `{}`, "read_file"},
 		{"cron", `{"action":"list"}`, `cron("list")`},
 		{"cron", `{"z":"last","a":"first"}`, `cron("first")`},

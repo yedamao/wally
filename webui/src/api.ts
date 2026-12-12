@@ -804,3 +804,90 @@ export async function testChannelConfig(name: string, token?: string): Promise<C
   if (!resp.ok) throw await requestError(resp);
   return resp.json();
 }
+
+// GET /ui/memory, GET /ui/memory/search, and PUT /ui/memory/files/{name}
+// back the Memory recall & editor page.
+export type MemorySource = "all" | "sessions" | "history" | "files";
+
+export interface MemoryFileInfo {
+  name: string;
+  path: string;
+  content: string;
+  exists: boolean;
+  updated_at?: string;
+}
+
+export interface MemoryHistoryEntry {
+  cursor: number;
+  timestamp: string;
+  content: string;
+  session_key?: string;
+}
+
+export interface DreamCommit {
+  hash: string;
+  timestamp: string;
+  subject: string;
+}
+
+export interface MemoryOverview {
+  files: MemoryFileInfo[];
+  history_count: number;
+  dream_cursor: number;
+  pending_entries: number;
+  recent_history: MemoryHistoryEntry[];
+  commits: DreamCommit[];
+}
+
+export interface RecallContextMessage {
+  position: number;
+  role: string;
+  content: string;
+}
+
+export interface RecallHit {
+  source: Exclude<MemorySource, "all">;
+  score: number;
+  session_key?: string;
+  title?: string;
+  position?: number;
+  role?: string;
+  before?: RecallContextMessage[];
+  after?: RecallContextMessage[];
+  cursor?: number;
+  path?: string;
+  heading?: string;
+  start_line?: number;
+  end_line?: number;
+  timestamp?: string;
+  snippet: string;
+}
+
+export interface MemorySearchResponse {
+  query: string;
+  source: MemorySource;
+  hits: RecallHit[];
+}
+
+export async function getMemoryOverview(): Promise<MemoryOverview> {
+  const resp = await fetch("memory", { cache: "no-store" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
+
+export async function searchMemory(query: string, source: MemorySource = "all", limit = 12): Promise<MemorySearchResponse> {
+  const params = new URLSearchParams({ q: query, source, limit: String(limit) });
+  const resp = await fetch("memory/search?" + params.toString(), { cache: "no-store" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
+
+export async function saveMemoryFile(name: string, content: string): Promise<MemoryFileInfo> {
+  const resp = await fetch("memory/files/" + encodeURIComponent(name), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
