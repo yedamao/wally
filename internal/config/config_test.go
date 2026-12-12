@@ -570,15 +570,25 @@ func TestLoadWebSearch(t *testing.T) {
 		ws.Fetch.Provider != "deepseek" || !ws.Enable {
 		t.Errorf("web = %+v", ws)
 	}
-	if d := Default().Tools.Web.Search; d.Provider != "" || d.MaxResults != DefaultWebSearchResults {
-		t.Errorf("default search = %+v, want no provider", d)
+	if d := Default().Tools.Web.Search; d.Provider != DefaultWebSearchProvider || d.MaxResults != DefaultWebSearchResults {
+		t.Errorf("default search = %+v, want provider %q", d, DefaultWebSearchProvider)
 	}
 }
 
 func TestWebSearchAPIKey(t *testing.T) {
 	env := map[string]string{}
 	getenv := func(k string) string { return env[k] }
+
+	// DuckDuckGo needs no API key even when env vars are set.
 	cfg := Default()
+	env["WEB_SEARCH_API_KEY"] = "web"
+	if got := cfg.WebSearchAPIKey(getenv); got != "" {
+		t.Errorf("duckduckgo key = %q, want empty", got)
+	}
+
+	// DeepSeek resolution order.
+	cfg.Tools.Web.Search.Provider = WebSearchDeepSeek
+	delete(env, "WEB_SEARCH_API_KEY")
 	if got := cfg.WebSearchAPIKey(getenv); got != "" {
 		t.Errorf("no key = %q", got)
 	}
@@ -598,5 +608,29 @@ func TestWebSearchAPIKey(t *testing.T) {
 	cfg.Tools.Web.Search.APIKey = " search "
 	if got := cfg.WebSearchAPIKey(getenv); got != "search" {
 		t.Errorf("tools.web.search.apiKey: %q", got)
+	}
+
+	// Tavily and Brave resolve provider-specific env vars before WEB_SEARCH_API_KEY.
+	cfg2 := Default()
+	cfg2.Tools.Web.Search.Provider = WebSearchTavily
+	env2 := map[string]string{"WEB_SEARCH_API_KEY": "generic", "TAVILY_API_KEY": "tvly-1", "BRAVE_API_KEY": "brv-1"}
+	g2 := func(k string) string { return env2[k] }
+	if got := cfg2.WebSearchAPIKey(g2); got != "tvly-1" {
+		t.Errorf("tavily key = %q, want tvly-1", got)
+	}
+	cfg2.Tools.Web.Search.Provider = WebSearchBrave
+	if got := cfg2.WebSearchAPIKey(g2); got != "brv-1" {
+		t.Errorf("brave key = %q, want brv-1", got)
+	}
+
+	// SearXNG base URL falls back to SEARXNG_URL.
+	cfg2.Tools.Web.Search.Provider = WebSearchSearXNG
+	env2["SEARXNG_URL"] = "http://127.0.0.1:8080"
+	if got := cfg2.WebSearchBaseURL(g2); got != "http://127.0.0.1:8080" {
+		t.Errorf("searxng base url = %q", got)
+	}
+	cfg2.Tools.Web.Search.BaseURL = "https://search.example.com"
+	if got := cfg2.WebSearchBaseURL(g2); got != "https://search.example.com" {
+		t.Errorf("configured base url = %q", got)
 	}
 }

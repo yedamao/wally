@@ -24,12 +24,18 @@ import (
 // provider-hosted search of DeepSeek models; nothing here is injected
 // into a chat completion.
 const (
-	DeepSeekSearchURL = "https://api.deepseek.com/v1/tools/search"
-	DeepSeekFetchURL  = "https://api.deepseek.com/v1/tools/fetch"
+	DuckDuckGoSearchURL = "https://html.duckduckgo.com/html/"
+	TavilySearchURL     = "https://api.tavily.com/search"
+	BraveSearchURL      = "https://api.search.brave.com/res/v1/web/search"
+	DeepSeekSearchURL   = "https://api.deepseek.com/v1/tools/search"
+	DeepSeekFetchURL    = "https://api.deepseek.com/v1/tools/fetch"
 	// The Search API accepts 1-128 Unicode characters per query and 1-50
 	// results.
 	deepseekMaxQueryChars = 128
+	generalMaxQueryChars  = 500
 	deepseekMaxResults    = 50
+	tavilyMaxResults      = 20
+	braveMaxResults       = 20
 	// summary is documented at 600-800 characters but has been seen near
 	// 4,500, so each result is capped.
 	deepseekMaxSummaryChars = 500
@@ -45,28 +51,41 @@ const (
 
 // WebSearchConfig configures the web_search tool.
 type WebSearchConfig struct {
-	// Provider must be "deepseek" for the tool to be registered.
+	// Provider selects the search backend: "duckduckgo" (zero-config
+	// default), "tavily", "brave", "searxng", or "deepseek". Empty
+	// disables web_search.
 	Provider string
-	// APIKey is the resolved DeepSeek key; empty fails every call with a
-	// hint on where to set it.
+	// APIKey is the resolved key for providers that require one (tavily,
+	// brave, deepseek; optional for searxng; unused for duckduckgo).
 	APIKey string
 	// MaxResults is the default count (default 5, at most 50).
 	MaxResults int
 	// Timeout bounds each request (default 30s).
 	Timeout   time.Duration
 	UserAgent string
-	// URL overrides DeepSeekSearchURL (tests).
+	// URL overrides the provider's search endpoint (required for searxng,
+	// optional for custom endpoints and tests).
 	URL string
 	// Client overrides the HTTP client (tests).
 	Client *http.Client
 }
 
-// Enabled reports whether cfg selects a supported search provider.
-func (cfg WebSearchConfig) Enabled() bool {
-	return strings.EqualFold(strings.TrimSpace(cfg.Provider), "deepseek")
+// NormalizedProvider returns cfg.Provider trimmed and lower-cased.
+func (cfg WebSearchConfig) NormalizedProvider() string {
+	return strings.ToLower(strings.TrimSpace(cfg.Provider))
 }
 
-// WebSearch implements web_search with the DeepSeek Search API.
+// Enabled reports whether cfg selects a supported search provider.
+func (cfg WebSearchConfig) Enabled() bool {
+	switch cfg.NormalizedProvider() {
+	case "duckduckgo", "tavily", "brave", "searxng", "deepseek":
+		return true
+	}
+	return false
+}
+
+// WebSearch implements web_search across DuckDuckGo, Tavily, Brave,
+// SearXNG and DeepSeek.
 type WebSearch struct {
 	cfg        WebSearchConfig
 	client     *http.Client
@@ -75,6 +94,7 @@ type WebSearch struct {
 
 // NewWebSearch returns the web_search tool.
 func NewWebSearch(cfg WebSearchConfig) *WebSearch {
+	cfg.Provider = cfg.NormalizedProvider()
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultWebTimeout
 	}
@@ -86,7 +106,18 @@ func NewWebSearch(cfg WebSearchConfig) *WebSearch {
 		cfg.UserAgent = defaultWebUserAgent
 	}
 	if cfg.URL == "" {
-		cfg.URL = DeepSeekSearchURL
+		switch cfg.Provider {
+		case "duckduckgo":
+			cfg.URL = DuckDuckGoSearchURL
+		case "tavily":
+			cfg.URL = TavilySearchURL
+		case "brave":
+			cfg.URL = BraveSearchURL
+		case "searxng":
+			// Requires an explicit instance URL (tools.web.search.baseUrl or SEARXNG_URL).
+		default:
+			cfg.URL = DeepSeekSearchURL
+		}
 	}
 	client := cfg.Client
 	if client == nil {
@@ -101,8 +132,12 @@ func (*WebSearch) Description() string {
 }
 func (*WebSearch) ReadOnly() bool { return true }
 func (w *WebSearch) Parameters() map[string]any {
+	maxChars := generalMaxQueryChars
+	if w.cfg.Provider == "deepseek" || w.cfg.Provider == "" {
+		maxChars = deepseekMaxQueryChars
+	}
 	return tools.Object(map[string]any{
-		"query": tools.String(fmt.Sprintf("Search query (at most %d characters).", deepseekMaxQueryChars)),
+		"query": tools.String(fmt.Sprintf("Search query (at most %d characters).", maxChars)),
 		"count": tools.Integer(fmt.Sprintf("Number of results, 1-%d (default %d).", deepseekMaxResults, w.cfg.MaxResults)),
 	}, "query")
 }
@@ -115,10 +150,30 @@ func (w *WebSearch) Execute(ctx context.Context, raw json.RawMessage) tools.Resu
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
+	n := args.Count
+	if n <= 0 {
+		n = w.cfg.MaxResults
+	}
+	n = min(max(n, 1), deepseekMaxResults)
+	switch w.cfg.Provider {
+	case "duckduckgo":
+		return w.searchDuckDuckGo(ctx, args.Query, n)
+	case "tavily":
+		return w.searchTavily(ctx, args.Query, n)
+	case "brave":
+		return w.searchBrave(ctx, args.Query, n)
+	case "searxng":
+		return w.searchSearXNG(ctx, args.Query, n)
+	default:
+		return w.searchDeepSeek(ctx, args.Query, n)
+	}
+}
+
+func (w *WebSearch) searchDeepSeek(ctx context.Context, rawQuery string, n int) tools.Result {
 	if w.cfg.APIKey == "" {
 		return tools.Errorf("DeepSeek search requires an API key. Set tools.web.search.apiKey or providers.deepseek.apiKey.")
 	}
-	query := strings.TrimSpace(args.Query)
+	query := strings.TrimSpace(rawQuery)
 	if query == "" {
 		return tools.Errorf("DeepSeek search requires a non-blank query.")
 	}
@@ -126,11 +181,6 @@ func (w *WebSearch) Execute(ctx context.Context, raw json.RawMessage) tools.Resu
 		return tools.Errorf("DeepSeek search accepts at most %d Unicode characters. "+
 			"Shorten or split the query while preserving its search operators.", deepseekMaxQueryChars)
 	}
-	n := args.Count
-	if n <= 0 {
-		n = w.cfg.MaxResults
-	}
-	n = min(max(n, 1), deepseekMaxResults)
 	payload := map[string]any{
 		"query": query,
 		"count": n,
