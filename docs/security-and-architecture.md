@@ -1,0 +1,155 @@
+# Security & Architecture
+
+## Architecture
+
+```text
+   cmd/wally (onboard | agent | gateway | serve | webui | cron | pairing | channels | dream | status | completion | version)
+                 |                       |
+           internal/config         stdin / stdout (agent)
+                 |                internal/cron Service (gateway): due job ->
+                 |                Loop.ProcessMessage in the job's chat -> bus
+     (JSON, env, provider factory)       |
+                 |                       v                 internal/channels
+                 |      +--------------------------------+  Manager: start, route
+                 |      |  agent.Loop                    |<-> outbound by name,
+                 |      |                                |   retry, stop
+                 |      |  - one worker per session key  |  (over internal/bus):
+                 |      |  - ContextBuilder: system      |   telegram, weixin,
+                 +----->|    prompt + history + message  |   websocket (WebUI)
+                        |  - saves session only after    |
+                        |    a successful run            |
+                        |  - memory.Consolidator:        |
+                        |    old turns -> history.jsonl  |
+                        +---------------+----------------+
+                                        |            \
+                                        v             v
+                        +---------------------+   internal/session
+                        |  agent.Runner       |   (SQLite + FTS5,
+                        |  model <-> tools    |    generations, history)
+                        |  loop, iteration cap|
+                        +----+-----------+----+
+                             |           |
+                             v           v
+                internal/providers   internal/tools (+ builtin)  <-- internal/mcp
+                Anthropic, OpenAI-   registry, validation,        Manager (owned by
+                compatible, retry,   fs / exec / web / browser /  cmd/wally): MCP
+                FallbackProvider     memory_recall / spawn        sessions, mcp_* tools
+                                          |
+                                          v
+                                  internal/security
+                                  workspace containment,
+                                  shell guard, SSRF, OS sandbox
+```
+
+- **Loop vs. Runner:** following nanobot, `agent.Loop` owns the channel-facing
+  turn (sessions, context building, history consolidation, delivery) and
+  `agent.Runner` owns the model/tool loop (iteration caps, concurrent read-only
+  tools, truncated/empty response recovery).
+- **Subagents:** `internal/agent/subagent` reuses `agent.Runner` with a
+  restricted tool snapshot (`Registry.CloneExcept("spawn", "cron", "message")`),
+  a clean context, and an announcement callback that records and delivers back
+  to the originating chat.
+- **Shared runtime:** `wally agent` and `wally gateway` share `buildRuntime`.
+  The gateway adds the message bus, channels, cron/Dream/heartbeat services,
+  health endpoint, and optional OpenAI-compatible HTTP API (`internal/api`).
+- **Turn context:** tools inspect `tools.TurnFrom(ctx)` to learn the
+  originating channel, chat, session key, and routing metadata (used by `cron`,
+  `message`, `memory_recall`, and `spawn`).
+
+---
+
+## Security & Safety Notes
+
+Wally runs commands and edits files on your machine on the model's behalf.
+Treat it like giving someone a shell.
+
+### Workspace Containment & File Tools
+
+- `restrictToWorkspace` (default `true`) confines file tools to the workspace
+  (including through symlinks and `..`) and makes the shell guard reject paths
+  outside it.
+- File tools open files through an `os.Root` rooted at the workspace (defeating
+  TOCTOU symlink swaps) and only read regular files (never FIFOs or devices).
+- WebUI `/ui/media/` and `/ui/upload` enforce the same `os.Root` containment
+  and reject hidden path segments (`.git`, `.env`, ...), even when
+  `restrictToWorkspace` is `false`.
+
+### Shell Execution & OS Sandbox
+
+- Commands run with a minimal environment (`HOME`, `PATH`, `LANG`, `TERM`,
+  `TMPDIR`, `USER`, ...), hiding provider API keys and secrets. Pass specific
+  variables through via `tools.exec.allowedEnvKeys`.
+- `tools.exec.denyPatterns` extends the built-in pattern guard (which blocks
+  common destructive commands like `rm -rf /`, `mkfs`, fork bombs, `shutdown`);
+  `allowPatterns`, when non-empty, switches to an allowlist. **Pattern matching
+  is best-effort, not a sandbox.**
+- Enable an OS process sandbox via `tools.exec.sandbox`:
+  - `"seatbelt"` on macOS (`/usr/bin/sandbox-exec`, built-in)
+  - `"bwrap"` on Linux (install `bubblewrap`, e.g. `apt install bubblewrap`)
+
+  ```json
+  {
+    "tools": {
+      "exec": {
+        "sandbox": "seatbelt",
+        "sandboxRoBinds": ["~/.local/bin", "/opt/homebrew"],
+        "sandboxRwBinds": []
+      }
+    }
+  }
+  ```
+
+  Inside the sandbox, the workspace is read-write, system roots (`/usr`,
+  `/bin`, certs, ...) are read-only, and the workspace's parent directory
+  (`~/.wally`, holding config, keys, and sessions) is hidden. `HOME` points to
+  the workspace (on macOS `TMPDIR` too; on Linux `/tmp` is a private tmpfs).
+  Network access is not restricted. Enabling a sandbox also forces
+  `restrictToWorkspace` for file tools and **fails closed** if the backend is
+  missing or unusable (`wally status` reports sandbox availability).
+
+### Network Access (SSRF Protection)
+
+`web_fetch`, `browser`, MCP HTTP/SSE clients, and remote media URLs refuse
+loopback, private (RFC 1918, `fc00::/7`), link-local, cloud-metadata
+(`169.254.169.254`), CGNAT (`100.64.0.0/10`), and NAT64 addresses unless
+whitelisted in `tools.ssrfWhitelist`. Hostnames are resolved once per request,
+every resolved IP must be allowed, and the dialer connects only to the
+validated IPs (blocking DNS rebinding); every redirect hop is re-checked.
+Only `http` and `https` are allowed. The benchmarking range `198.18.0.0/15` is
+permitted for Clash/Surge fake-IP DNS.
+
+Prefer single-host CIDRs (`/32`, `/128`) when whitelisting internal services:
+
+```json
+{
+  "tools": {
+    "ssrfWhitelist": ["127.0.0.1/32", "100.101.102.103/32"]
+  }
+}
+```
+
+Changes saved to `tools.ssrfWhitelist` on the WebUI **Tools** page apply to
+the running gateway immediately (and retry previously blocked MCP servers).
+Fetched content is marked as untrusted data for the model.
+
+### Credentials, Channels & Durability
+
+- **File permissions:** `config.json`, SQLite session databases, `pairing.json`,
+  `jobs.json`, `auth/mcp.json`, and `state/weixin/account.json` are written
+  with mode `0600` (directories `0700`). `wally status` and WebUI APIs report
+  whether keys are set, never their raw values.
+- **MCP servers:** run with your user privileges (not sandboxed). Stdio servers
+  receive a minimal environment plus their configured `env` — never Wally's
+  provider API keys. Connection errors redact configured secrets.
+- **Telegram & WeChat:** bot tokens are never logged and are replaced with
+  `<redacted>` in errors. Keep `allowFrom` narrow and approve only expected
+  pairing codes — anyone allowed to message the bot gets the agent's tools.
+  Like nanobot, the WeChat iLink client ignores proxy env vars.
+- **WebUI & HTTP API:** local-only by default; listening beyond loopback
+  requires a secret (`channels.websocket.tokenIssueSecret` / `api.apiKey`) and
+  same-origin checks protect all mutating `/ui/*` routes. Use TLS in front when
+  crossing untrusted networks.
+- **Atomic writes & Dream safety:** failed or canceled turns are never saved.
+  History summaries are fsynced before advancing the consolidation marker.
+  Dream writes check symlink targets, run without `exec`/`web_fetch`, and run
+  git with timeouts, no hooks, no signing, and sanitized `GIT_*` env vars.
