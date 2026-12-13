@@ -233,6 +233,50 @@ func (a AllowedPathConfig) EffectiveMode() string {
 	return "ro"
 }
 
+// Approval gate modes and timeout bounds for tools.approval.
+const (
+	ApprovalModeOff         = "off"
+	ApprovalModeExec        = "exec"
+	ApprovalModeWrites      = "writes"
+	ApprovalModeCustom      = "custom"
+	DefaultApprovalTimeoutS = 120
+	MinApprovalTimeoutS     = 10
+	MaxApprovalTimeoutS     = 600
+)
+
+// ApprovalModes lists the valid values of tools.approval.mode.
+var ApprovalModes = []string{ApprovalModeOff, ApprovalModeExec, ApprovalModeWrites, ApprovalModeCustom}
+
+// ApprovalConfig configures the human-in-the-loop tool approval gate
+// (tools.approval).
+type ApprovalConfig struct {
+	// Mode is "off" (default), "exec", "writes", or "custom".
+	Mode string `json:"mode"`
+	// Tools lists extra tool names or prefix wildcards (e.g. "mcp_*")
+	// requiring approval whenever Mode is not "off".
+	Tools []string `json:"tools"`
+	// TimeoutS is how long to wait for confirmation before auto-denying
+	// (0 uses DefaultApprovalTimeoutS).
+	TimeoutS int `json:"timeoutS"`
+}
+
+// EffectiveMode returns the normalized approval mode ("off" when empty).
+func (a ApprovalConfig) EffectiveMode() string {
+	m := strings.ToLower(strings.TrimSpace(a.Mode))
+	if m == "" {
+		return ApprovalModeOff
+	}
+	return m
+}
+
+// EffectiveTimeoutS returns TimeoutS, falling back to DefaultApprovalTimeoutS.
+func (a ApprovalConfig) EffectiveTimeoutS() int {
+	if a.TimeoutS <= 0 {
+		return DefaultApprovalTimeoutS
+	}
+	return a.TimeoutS
+}
+
 // ToolsConfig configures the built-in tools.
 type ToolsConfig struct {
 	// RestrictToWorkspace confines file tools and the shell's paths to the
@@ -241,9 +285,11 @@ type ToolsConfig struct {
 	// AllowedPaths lists extra directories outside the workspace that tools
 	// may access when RestrictToWorkspace is true.
 	AllowedPaths []AllowedPathConfig `json:"allowedPaths"`
-	Exec         ExecToolConfig      `json:"exec"`
-	Web          WebToolConfig       `json:"web"`
-	Browser      BrowserToolConfig   `json:"browser"`
+	// Approval configures the human-in-the-loop confirmation gate.
+	Approval ApprovalConfig    `json:"approval"`
+	Exec     ExecToolConfig    `json:"exec"`
+	Web      WebToolConfig     `json:"web"`
+	Browser  BrowserToolConfig `json:"browser"`
 	// SSRFWhitelist lists CIDR ranges that web_fetch and MCP HTTP servers
 	// may reach although they are loopback, private, CGNAT or link-local
 	// (e.g. "100.64.0.0/10" for Tailscale). Prefer single hosts (/32).
@@ -382,6 +428,7 @@ func Default() *Config {
 		Tools: ToolsConfig{
 			RestrictToWorkspace: true,
 			AllowedPaths:        []AllowedPathConfig{},
+			Approval:            ApprovalConfig{Mode: ApprovalModeOff, Tools: []string{}, TimeoutS: DefaultApprovalTimeoutS},
 			Exec: ExecToolConfig{Enable: true, Timeout: DefaultExecTimeout, DenyPatterns: []string{}, AllowPatterns: []string{}, AllowedEnvKeys: []string{},
 				SandboxRoBinds: []string{}, SandboxRwBinds: []string{}},
 			Web: WebToolConfig{Enable: true, FetchMaxBytes: DefaultFetchMaxBytes,
@@ -633,6 +680,17 @@ func (c *Config) Validate() error {
 		}
 		if mode := strings.TrimSpace(ap.Mode); mode != "" && mode != "ro" && mode != "rw" {
 			bad("tools.allowedPaths[%d].mode must be \"ro\" or \"rw\", got %q", i, ap.Mode)
+		}
+	}
+	if mode := strings.ToLower(strings.TrimSpace(c.Tools.Approval.Mode)); mode != "" && !slices.Contains(ApprovalModes, mode) {
+		bad("tools.approval.mode must be one of %s, got %q", strings.Join(ApprovalModes, ", "), c.Tools.Approval.Mode)
+	}
+	if ts := c.Tools.Approval.TimeoutS; ts != 0 && (ts < MinApprovalTimeoutS || ts > MaxApprovalTimeoutS) {
+		bad("tools.approval.timeoutS must be in [%d, %d] (0 for default), got %d", MinApprovalTimeoutS, MaxApprovalTimeoutS, ts)
+	}
+	for i, pat := range c.Tools.Approval.Tools {
+		if strings.TrimSpace(pat) == "" {
+			bad("tools.approval.tools[%d] must not be empty", i)
 		}
 	}
 	if c.Tools.Exec.Timeout < 0 {

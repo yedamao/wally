@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yedamao/wally/internal/channels/websocket"
 	"github.com/yedamao/wally/internal/config"
 	"github.com/yedamao/wally/internal/security"
+	"github.com/yedamao/wally/internal/tools"
 )
 
 const (
@@ -85,7 +87,9 @@ func TestWebSettingsRoundTrip(t *testing.T) {
 	want := websocket.Settings{
 		Model: "claude-test", Provider: "anthropic",
 		FallbackModels: []websocket.FallbackModel{},
-		Tools: websocket.ToolSettings{RestrictToWorkspace: true, AllowedPaths: []websocket.AllowedPath{}, Exec: true, WebFetch: true, ImageGeneration: websocket.ImageGenerationSettings{
+		Tools: websocket.ToolSettings{RestrictToWorkspace: true, AllowedPaths: []websocket.AllowedPath{}, Approval: websocket.ApprovalSettings{
+			Mode: config.ApprovalModeOff, Tools: []string{}, TimeoutS: config.DefaultApprovalTimeoutS,
+		}, Exec: true, WebFetch: true, ImageGeneration: websocket.ImageGenerationSettings{
 			Provider: config.DefaultImageProvider, Model: config.DefaultImageModel, DefaultAspectRatio: config.DefaultImageAspectRatio,
 			DefaultImageSize: config.DefaultImageSize, MaxImagesPerTurn: config.DefaultMaxImagesPerTurn,
 		}, SSRFWhitelist: []string{}, WebSearch: websocket.WebSearchSettings{
@@ -637,5 +641,32 @@ func TestWebSettingsAllowedPaths(t *testing.T) {
 		},
 	}); err == nil || !errors.Is(err, websocket.ErrInvalidSettings) {
 		t.Errorf("bad mode err = %v, want ErrInvalidSettings", err)
+	}
+}
+
+func TestWebSettingsApprovalHotApply(t *testing.T) {
+	path := writeSettingsConfig(t)
+	s := runningSettings(t, path, map[string]string{"WALLY_OPENAI_API_KEY": envSecret})
+	gate := tools.NewApprovalGate(tools.ApprovalPolicy{Mode: tools.ApprovalOff}, nil)
+	s.approvals = gate
+
+	v, err := s.UpdateSettings(websocket.SettingsPatch{
+		Tools: &websocket.ToolSettingsPatch{
+			Approval: &websocket.ApprovalPatch{
+				Mode:     ptr(config.ApprovalModeWrites),
+				Tools:    &[]string{"mcp_*"},
+				TimeoutS: ptr(90),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.Applied, []string{approvalSetting}) || len(v.RestartRequired) != 0 {
+		t.Fatalf("applied=%v restart=%v, want immediate apply", v.Applied, v.RestartRequired)
+	}
+	pol := gate.Policy()
+	if pol.Mode != config.ApprovalModeWrites || !slices.Equal(pol.Tools, []string{"mcp_*"}) || pol.Timeout != 90*time.Second {
+		t.Errorf("gate policy = %+v", pol)
 	}
 }

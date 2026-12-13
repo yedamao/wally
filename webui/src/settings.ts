@@ -1,4 +1,4 @@
-import type { AllowedPath, ImageGenerationSettings, Settings, SettingsPatch, SettingsView, WebSearchSettings } from "./api";
+import type { AllowedPath, ApprovalSettings, ImageGenerationSettings, Settings, SettingsPatch, SettingsView, WebSearchSettings } from "./api";
 import { enT, type Translator } from "./i18n/translate.ts";
 
 // diffSettings returns the fields of draft that differ from saved, as a
@@ -18,6 +18,10 @@ export function diffSettings(saved: Settings, draft: Settings): SettingsPatch {
     if (allowed.length !== savedAllowed.length || allowed.some((e, i) => e.path !== savedAllowed[i].path || e.mode !== savedAllowed[i].mode)) {
       tools.allowed_paths = allowed;
     }
+  }
+  if (saved.tools.approval && draft.tools.approval) {
+    const approval = diffApproval(saved.tools.approval, draft.tools.approval);
+    if (Object.keys(approval).length) tools.approval = approval;
   }
   if (draft.tools.exec !== saved.tools.exec) tools.exec = draft.tools.exec;
   if (draft.tools.web_fetch !== saved.tools.web_fetch) tools.web_fetch = draft.tools.web_fetch;
@@ -67,6 +71,18 @@ function diffWebSearch(saved: WebSearchSettings, draft: WebSearchSettings): NonN
   if (base !== (saved.base_url ?? "").trim()) patch.base_url = base;
   if (draft.max_results !== saved.max_results) patch.max_results = draft.max_results;
   if (draft.timeout !== saved.timeout) patch.timeout = draft.timeout;
+  return patch;
+}
+
+function diffApproval(saved: ApprovalSettings, draft: ApprovalSettings): NonNullable<NonNullable<SettingsPatch["tools"]>["approval"]> {
+  const patch: NonNullable<NonNullable<SettingsPatch["tools"]>["approval"]> = {};
+  if (draft.mode !== saved.mode) patch.mode = draft.mode;
+  if (draft.timeout_s !== saved.timeout_s) patch.timeout_s = draft.timeout_s;
+  const nextTools = whitelistLines(draft.tools);
+  const savedTools = whitelistLines(saved.tools);
+  if (nextTools.length !== savedTools.length || nextTools.some((e, i) => e !== savedTools[i])) {
+    patch.tools = nextTools;
+  }
   return patch;
 }
 

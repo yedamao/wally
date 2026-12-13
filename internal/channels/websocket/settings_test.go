@@ -187,7 +187,7 @@ func TestSettingsEndpoints(t *testing.T) {
 	}
 
 	code, body := do(http.MethodGet, "", "", "")
-	want := `{"settings":{"model":"m","provider":"auto","fallbackModels":[],"tools":{"restrict_to_workspace":false,"allowed_paths":[],"exec":true,"web_fetch":false,"browser":false,"exec_sandbox":"",` +
+	want := `{"settings":{"model":"m","provider":"auto","fallbackModels":[],"tools":{"restrict_to_workspace":false,"allowed_paths":[],"approval":{"mode":"","tools":[],"timeout_s":0},"exec":true,"web_fetch":false,"browser":false,"exec_sandbox":"",` +
 		`"image_generation":{"enabled":false,"provider":"","model":"","default_aspect_ratio":"","default_image_size":"","max_images_per_turn":0},"ssrf_whitelist":[],` +
 		`"web_search":{"provider":"","max_results":0,"timeout":0,"key_source":""},"web_fetch_provider":""},"channels":{}},` +
 		`"restart_required":[],"applied":[],"env_overrides":[],"choices":{"provider":[],"exec_sandbox":[],"image_generation_provider":[],"web_provider":[]}}` + "\n"

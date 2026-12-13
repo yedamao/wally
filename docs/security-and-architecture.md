@@ -89,6 +89,37 @@ Treat it like giving someone a shell.
   and reject hidden path segments (`.git`, `.env`, ...), even when
   `restrictToWorkspace` is `false`.
 
+### Human-in-the-Loop Tool Approval Gate
+
+Set `tools.approval` (in `config.json` or live on the WebUI **Tools** page —
+changes apply immediately without restarting the gateway) to pause sensitive
+tool calls until a human confirms them:
+
+```json
+{
+  "tools": {
+    "approval": {
+      "mode": "writes",
+      "tools": ["mcp_*"],
+      "timeoutS": 120
+    }
+  }
+}
+```
+
+- **Modes:** `"off"` (default), `"exec"` (shell commands only), `"writes"`
+  (all non-read-only tools including `exec`, `write_file`, `edit_file`, `cron`,
+  `browser`, and write MCP tools), or `"custom"` (only tools matching `tools`).
+- **Tool patterns:** exact names or prefix wildcards ending in `*` (e.g. `mcp_*`).
+- **How to respond:** tap Telegram inline buttons, reply `y` / `n` / `always`
+  (or `/approve <id>`, `/allow-session <id>`, `/deny <id>`) in Telegram, WeChat,
+  or chat, or click **Approve / Allow this session / Deny** in the live WebUI
+  banner (`GET /ui/approvals`, `POST /ui/approvals/{id}`). Session-scoped
+  grants reset on `/new`.
+- **Fail closed:** unanswered prompts auto-deny after `timeoutS` (10–600s,
+  default 120s), and non-interactive sessions (cron, heartbeat, HTTP API, CLI)
+  automatically deny tools that require approval.
+
 ### Shell Execution & OS Sandbox
 
 - Commands run with a minimal environment (`HOME`, `PATH`, `LANG`, `TERM`,

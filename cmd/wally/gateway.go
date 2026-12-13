@@ -28,6 +28,7 @@ import (
 	"github.com/yedamao/wally/internal/security"
 	"github.com/yedamao/wally/internal/session"
 	"github.com/yedamao/wally/internal/skills"
+	"github.com/yedamao/wally/internal/tools"
 	"github.com/yedamao/wally/internal/transcribe"
 )
 
@@ -149,6 +150,7 @@ func (a *app) gateway(ctx context.Context, args []string) (err error) {
 	// MCP servers and the channels share rt.ssrf. Servers it refused are
 	// retried.
 	settings.ssrf = rt.ssrf
+	settings.approvals = rt.approvals
 	settings.ssrfApplied = func() {
 		res, _ := mcpStore.hotReload(context.Background())
 		if len(res.Retried) > 0 {
@@ -170,7 +172,7 @@ func (a *app) gateway(ctx context.Context, args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	reg, err := a.channelRegistry(rt.configPath, rt.cfg.Gateway.Host, rt.ws, rt.ssrf, voiceTranscriber(rt.cfg), rt.sessions, status, settings, rt.cron, rt.skills, rt.recall, rt.subagents, mcpStore, mcpStore, mcpStore, providersStore, modelCatalog, modelCatalog, gatewayCtl, channelConfig)
+	reg, err := a.channelRegistry(rt.configPath, rt.cfg.Gateway.Host, rt.ws, rt.ssrf, voiceTranscriber(rt.cfg), rt.sessions, status, settings, rt.cron, rt.skills, rt.recall, rt.subagents, rt.approvals, mcpStore, mcpStore, mcpStore, providersStore, modelCatalog, modelCatalog, gatewayCtl, channelConfig)
 	if err != nil {
 		return err
 	}
@@ -413,7 +415,7 @@ func newGatewayServer(chans []channels.Channel, log *slog.Logger) (srv *http.Ser
 // leaves it unmounted), channelConfig backs /ui/channels/config (see
 // webChannels; nil leaves it unmounted), and the pairing store backs /ui/pairing (shared with
 // Telegram/WeChat).
-func (a *app) channelRegistry(configPath, host string, ws *security.Workspace, ssrf *security.Policy, transcriber telegram.Transcriber, sessions *session.Manager, status func() websocket.Status, settings websocket.SettingsStore, cronSvc *cron.Service, skillsMgr *skills.Manager, recaller *memory.Recaller, subagents *subagent.Manager, mcpStore websocket.MCPStore, mcpTester websocket.MCPTester, mcpOAuth websocket.MCPOAuth, providersStore websocket.ProvidersStore, modelCatalog websocket.ModelCatalog, providerTester websocket.ProviderTester, gatewayCtl websocket.GatewayControl, channelConfig websocket.ChannelConfigStore) (*channels.Registry, error) {
+func (a *app) channelRegistry(configPath, host string, ws *security.Workspace, ssrf *security.Policy, transcriber telegram.Transcriber, sessions *session.Manager, status func() websocket.Status, settings websocket.SettingsStore, cronSvc *cron.Service, skillsMgr *skills.Manager, recaller *memory.Recaller, subagents *subagent.Manager, approvals *tools.ApprovalGate, mcpStore websocket.MCPStore, mcpTester websocket.MCPTester, mcpOAuth websocket.MCPOAuth, providersStore websocket.ProvidersStore, modelCatalog websocket.ModelCatalog, providerTester websocket.ProviderTester, gatewayCtl websocket.GatewayControl, channelConfig websocket.ChannelConfigStore) (*channels.Registry, error) {
 	r := channels.NewRegistry()
 	store := pairing.NewStore(pairing.PathFor(configPath))
 	builtins := map[string]channels.Factory{
@@ -434,7 +436,7 @@ func (a *app) channelRegistry(configPath, host string, ws *security.Workspace, s
 		}),
 		websocket.Name: websocket.Factory(websocket.Options{
 			Host: host, Sessions: sessions, Status: status, Settings: settings,
-			Workspace: ws, Cron: cronSvc, Pairing: store, Skills: skillsMgr, Memory: recaller, Subagents: subagents,
+			Workspace: ws, Cron: cronSvc, Pairing: store, Skills: skillsMgr, Memory: recaller, Subagents: subagents, Approvals: approvals,
 			MCP: mcpStore, MCPTester: mcpTester, MCPOAuth: mcpOAuth, Providers: providersStore, Models: modelCatalog, ProviderTester: providerTester,
 			Gateway: gatewayCtl, ChannelConfig: channelConfig,
 		}),

@@ -1349,6 +1349,28 @@ fieldset.form-card { margin: 0; padding: 0; min-width: 0; }
   font-size: var(--fs-sm);
 }
 
+/* ───────────────────────── Tool approval banner ───────────────────────── */
+.approval-stack {
+  max-width: var(--thread-w, 820px); width: 100%; margin: 0 auto 10px;
+  padding: 0 18px; display: flex; flex-direction: column; gap: 8px;
+}
+.approval-card {
+  border: 1px solid var(--accent); border-radius: var(--r-lg);
+  background: var(--bg-2); padding: 10px 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+}
+.approval-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.approval-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.approval-title svg { width: 16px; height: 16px; color: var(--accent); }
+.approval-meta { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--fg-2); }
+.approval-meta .mono { font-family: var(--font-mono); }
+.approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.approval-summary {
+  margin: 8px 0 0; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg-0); border: 1px solid var(--line);
+  font: 12px/1.45 var(--font-mono); white-space: pre-wrap; word-break: break-word;
+}
+
 /* ───────────────────────── Narrow screens ───────────────────────── */
 @media (max-width: 900px) {
   .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }

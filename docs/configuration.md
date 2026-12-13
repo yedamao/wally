@@ -40,6 +40,7 @@ Legacy `NANOBOT_GO_*` environment variables and a pre-existing
       {"path": "~/Documents/health", "mode": "ro"},
       {"path": "~/Documents/obsidian", "mode": "rw"}
     ],
+    "approval": {"mode": "off", "tools": [], "timeoutS": 120},
     "exec": {"enable": true, "timeout": 60, "denyPatterns": [], "allowPatterns": [], "allowedEnvKeys": [],
              "sandbox": "", "sandboxRoBinds": [], "sandboxRwBinds": []},
     "web": {"enable": true, "fetchMaxBytes": 2097152,

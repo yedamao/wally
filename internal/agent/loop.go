@@ -67,6 +67,9 @@ type LoopConfig struct {
 	Consolidator *memory.Consolidator
 	// Hooks observes every run; nil means none.
 	Hooks Hooks
+	// Approvals, when set, intercepts chat approval replies (/approve, /deny,
+	// y/n) out of band in Serve and resets session grants on /new.
+	Approvals *tools.ApprovalGate
 	// Tracer, when set, exports Langfuse traces for turns, tool calls, and
 	// history consolidation.
 	Tracer *langfuse.Tracer
@@ -174,6 +177,12 @@ func (l *Loop) Serve(ctx, turnCtx context.Context) error {
 		}
 		if isCommand(msg.Content, CommandStop) && l.Cancel(msg.SessionKey()) {
 			continue
+		}
+		if l.cfg.Approvals != nil {
+			if req, dec, ok := l.cfg.Approvals.TryResolveMessage(msg.SessionKey(), msg.Content); ok {
+				l.log.Info("approval: resolved from chat", "id", req.ID, "tool", req.Tool, "decision", dec)
+				continue
+			}
 		}
 		l.enqueue(job{ctx: turnCtx, msg: msg})
 	}
@@ -378,6 +387,9 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 	switch strings.ToLower(strings.TrimSpace(msg.Content)) {
 	case CommandNew:
 		sess.Clear()
+		if l.cfg.Approvals != nil {
+			l.cfg.Approvals.ClearSession(key)
+		}
 		if err := l.cfg.Sessions.Save(sess); err != nil {
 			return Reply{}, fmt.Errorf("reset session: %w", err)
 		}
