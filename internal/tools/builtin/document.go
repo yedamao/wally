@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/dslipak/pdf"
 )
@@ -104,7 +105,6 @@ func extractPDF(ctx context.Context, f *os.File, size int64) (text string, err e
 		out         strings.Builder
 		anyText     bool
 		truncatedSz bool
-		fontCache   = map[string]*pdf.Font{}
 	)
 
 	for pageNum := 1; pageNum <= limitPages; pageNum++ {
@@ -115,7 +115,7 @@ func extractPDF(ctx context.Context, f *os.File, size int64) (text string, err e
 		if page.V.IsNull() {
 			continue
 		}
-		pageText := extractPDFPageText(page, fontCache)
+		pageText := extractPDFPageText(page)
 		if pageText == "" {
 			continue
 		}
@@ -144,32 +144,512 @@ func extractPDF(ctx context.Context, f *os.File, size int64) (text string, err e
 	return out.String(), nil
 }
 
-func extractPDFPageText(page pdf.Page, fontCache map[string]*pdf.Font) (res string) {
+func extractPDFPageText(page pdf.Page) (res string) {
 	defer func() {
 		if recover() != nil {
 			res = ""
 		}
 	}()
 
+	glyphs := extractPDFPageGlyphs(page)
+	if len(glyphs) > 0 {
+		if s := assemblePDFGlyphs(glyphs); s != "" {
+			return s
+		}
+	}
+
+	// Fallback to dslipak/pdf's own Content() if custom interpretation produced nothing.
 	content := page.Content()
 	if len(content.Text) > 0 {
 		if s := assemblePDFGlyphs(content.Text); s != "" {
 			return s
 		}
 	}
+	return ""
+}
 
-	// Fallback to plain text extraction when positioning yields no output.
-	for _, name := range page.Fonts() {
-		if _, ok := fontCache[name]; !ok {
-			f := page.Font(name)
-			fontCache[name] = &f
+// pdfMatrix is a 3x3 affine transform matrix (same row-vector convention as PDF).
+type pdfMatrix [3][3]float64
+
+var pdfIdentity = pdfMatrix{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+
+func (x pdfMatrix) mul(y pdfMatrix) pdfMatrix {
+	var z pdfMatrix
+	for i := range 3 {
+		for j := range 3 {
+			for k := range 3 {
+				z[i][j] += x[i][k] * y[k][j]
+			}
 		}
 	}
-	plain, err := page.GetPlainText(fontCache)
-	if err != nil {
-		return ""
+	return z
+}
+
+type pdfGState struct {
+	Tc    float64
+	Tw    float64
+	Th    float64
+	Tl    float64
+	Tf    pdf.Font
+	Tfs   float64
+	Trise float64
+	Tm    pdfMatrix
+	Tlm   pdfMatrix
+	CTM   pdfMatrix
+}
+
+type pdfFontInfo struct {
+	font       pdf.Font
+	enc        pdf.TextEncoding
+	isMultiByt bool
+}
+
+// extractPDFPageGlyphs interprets page content streams (including multi-stream
+// /Contents arrays and nested Form XObjects) with proper handling of /ToUnicode
+// CMaps and predefined Adobe UTF-16BE/UCS-2 CJK encodings such as
+// UniGB-UTF16-H, UniCNS-UTF16-H, UniJIS-UTF16-H, and UniKS-UTF16-H.
+func extractPDFPageGlyphs(page pdf.Page) []pdf.Text {
+	resources := page.Resources()
+	contents := page.V.Key("Contents")
+	if contents.IsNull() {
+		return nil
 	}
-	return cleanExtractedLines(plain)
+	var out []pdf.Text
+	g := pdfGState{Th: 1, Tm: pdfIdentity, Tlm: pdfIdentity, CTM: pdfIdentity}
+	if contents.Kind() == pdf.Array {
+		for i := range contents.Len() {
+			interpretPDFStream(contents.Index(i), resources, &g, &out, 0)
+		}
+	} else {
+		interpretPDFStream(contents, resources, &g, &out, 0)
+	}
+	return out
+}
+
+const maxPDFXObjectDepth = 8
+
+func interpretPDFStream(strm, resources pdf.Value, g *pdfGState, out *[]pdf.Text, depth int) {
+	if strm.IsNull() || depth > maxPDFXObjectDepth {
+		return
+	}
+	fontCache := map[string]pdfFontInfo{}
+	var curFont pdfFontInfo
+	var gstack []pdfGState
+
+	lookupFont := func(name string) pdfFontInfo {
+		if fi, ok := fontCache[name]; ok {
+			return fi
+		}
+		fv := resources.Key("Font").Key(name)
+		f := pdf.Font{V: fv}
+		enc, multi := resolvePDFFontEncoding(f)
+		fi := pdfFontInfo{font: f, enc: enc, isMultiByt: multi}
+		fontCache[name] = fi
+		return fi
+	}
+
+	showText := func(raw string) {
+		if raw == "" {
+			return
+		}
+		var decoded string
+		if curFont.enc != nil {
+			decoded = curFont.enc.Decode(raw)
+		} else {
+			decoded = raw
+		}
+		decoded = strings.ReplaceAll(decoded, "\x00", "")
+		if decoded == "" {
+			return
+		}
+
+		trm := pdfMatrix{{g.Tfs * g.Th, 0, 0}, {0, g.Tfs, 0}, {0, g.Trise, 1}}.mul(g.Tm).mul(g.CTM)
+		fontSize := math.Hypot(trm[0][0], trm[0][1])
+		if fontSize == 0 {
+			fontSize = math.Abs(g.Tfs)
+		}
+		if fontSize == 0 {
+			fontSize = 10
+		}
+
+		startX, startY := trm[2][0], trm[2][1]
+		var totalAdvance float64
+		if curFont.isMultiByt {
+			for _, r := range decoded {
+				w0 := 1000.0
+				if !isCJKRune(r) && r < 0x2000 {
+					w0 = 520.0
+				}
+				tx := (w0/1000*g.Tfs + g.Tc) * g.Th
+				if r == ' ' {
+					tx += g.Tw * g.Th
+				}
+				totalAdvance += tx
+			}
+		} else {
+			rawBytes := []byte(raw)
+			runes := []rune(decoded)
+			for idx, r := range runes {
+				var w0 float64
+				if idx < len(rawBytes) {
+					w0 = curFont.font.Width(int(rawBytes[idx]))
+				}
+				if w0 == 0 {
+					if isCJKRune(r) {
+						w0 = 1000
+					} else {
+						w0 = 520
+					}
+				}
+				tx := (w0/1000*g.Tfs + g.Tc) * g.Th
+				if r == ' ' {
+					tx += g.Tw * g.Th
+				}
+				totalAdvance += tx
+			}
+		}
+
+		widthPts := math.Abs(totalAdvance * g.CTM[0][0])
+		if widthPts == 0 && totalAdvance != 0 {
+			widthPts = math.Abs(totalAdvance)
+		}
+
+		*out = append(*out, pdf.Text{
+			Font:     curFont.font.BaseFont(),
+			FontSize: fontSize,
+			X:        startX,
+			Y:        startY,
+			W:        widthPts,
+			S:        decoded,
+		})
+		g.Tm = pdfMatrix{{1, 0, 0}, {0, 1, 0}, {totalAdvance, 0, 1}}.mul(g.Tm)
+	}
+
+	pdf.Interpret(strm, func(stk *pdf.Stack, op string) {
+		n := stk.Len()
+		args := make([]pdf.Value, n)
+		for i := n - 1; i >= 0; i-- {
+			args[i] = stk.Pop()
+		}
+		switch op {
+		case "q":
+			gstack = append(gstack, *g)
+		case "Q":
+			if l := len(gstack) - 1; l >= 0 {
+				*g = gstack[l]
+				gstack = gstack[:l]
+			}
+		case "cm":
+			if len(args) != 6 {
+				return
+			}
+			var m pdfMatrix
+			for i := range 6 {
+				m[i/2][i%2] = args[i].Float64()
+			}
+			m[2][2] = 1
+			g.CTM = m.mul(g.CTM)
+		case "BT":
+			g.Tm = pdfIdentity
+			g.Tlm = pdfIdentity
+		case "T*":
+			g.Tlm = pdfMatrix{{1, 0, 0}, {0, 1, 0}, {0, -g.Tl, 1}}.mul(g.Tlm)
+			g.Tm = g.Tlm
+		case "Tc":
+			if len(args) == 1 {
+				g.Tc = args[0].Float64()
+			}
+		case "Tw":
+			if len(args) == 1 {
+				g.Tw = args[0].Float64()
+			}
+		case "Tz":
+			if len(args) == 1 {
+				g.Th = args[0].Float64() / 100
+			}
+		case "TL":
+			if len(args) == 1 {
+				g.Tl = args[0].Float64()
+			}
+		case "Ts":
+			if len(args) == 1 {
+				g.Trise = args[0].Float64()
+			}
+		case "TD":
+			if len(args) != 2 {
+				return
+			}
+			g.Tl = -args[1].Float64()
+			fallthrough
+		case "Td":
+			if len(args) != 2 {
+				return
+			}
+			g.Tlm = pdfMatrix{{1, 0, 0}, {0, 1, 0}, {args[0].Float64(), args[1].Float64(), 1}}.mul(g.Tlm)
+			g.Tm = g.Tlm
+		case "Tm":
+			if len(args) != 6 {
+				return
+			}
+			var m pdfMatrix
+			for i := range 6 {
+				m[i/2][i%2] = args[i].Float64()
+			}
+			m[2][2] = 1
+			g.Tm = m
+			g.Tlm = m
+		case "Tf":
+			if len(args) != 2 {
+				return
+			}
+			curFont = lookupFont(args[0].Name())
+			g.Tf = curFont.font
+			g.Tfs = args[1].Float64()
+		case `"`:
+			if len(args) != 3 {
+				return
+			}
+			g.Tw = args[0].Float64()
+			g.Tc = args[1].Float64()
+			args = args[2:]
+			fallthrough
+		case `'`:
+			if len(args) != 1 {
+				return
+			}
+			g.Tlm = pdfMatrix{{1, 0, 0}, {0, 1, 0}, {0, -g.Tl, 1}}.mul(g.Tlm)
+			g.Tm = g.Tlm
+			fallthrough
+		case "Tj":
+			if len(args) == 1 {
+				showText(args[0].RawString())
+			}
+		case "TJ":
+			if len(args) == 0 {
+				return
+			}
+			v := args[0]
+			for i := range v.Len() {
+				x := v.Index(i)
+				if x.Kind() == pdf.String {
+					showText(x.RawString())
+				} else {
+					tx := -x.Float64() / 1000 * g.Tfs * g.Th
+					g.Tm = pdfMatrix{{1, 0, 0}, {0, 1, 0}, {tx, 0, 1}}.mul(g.Tm)
+				}
+			}
+		case "Do":
+			if len(args) != 1 || depth >= maxPDFXObjectDepth {
+				return
+			}
+			xobj := resources.Key("XObject").Key(args[0].Name())
+			if xobj.Kind() != pdf.Stream || xobj.Key("Subtype").Name() != "Form" {
+				return
+			}
+			saved := *g
+			if mat := xobj.Key("Matrix"); mat.Kind() == pdf.Array && mat.Len() == 6 {
+				var m pdfMatrix
+				for i := range 6 {
+					m[i/2][i%2] = mat.Index(i).Float64()
+				}
+				m[2][2] = 1
+				g.CTM = m.mul(g.CTM)
+			}
+			subRes := xobj.Key("Resources")
+			if subRes.IsNull() {
+				subRes = resources
+			}
+			interpretPDFStream(xobj, subRes, g, out, depth+1)
+			*g = saved
+		}
+	})
+}
+
+// resolvePDFFontEncoding selects the right decoder for font:
+//  1. Embedded /ToUnicode CMap (always takes precedence per ISO 32000-1 §9.10.2).
+//  2. Adobe predefined UTF-16BE / UCS-2 CJK CMaps (UniGB-UTF16-H, UniCNS-*,
+//     UniJIS-*, UniKS-*, etc.) decoded directly as UTF-16BE.
+//  3. Standard dslipak/pdf font encoder (WinAnsi, MacRoman, Differences, etc.).
+func resolvePDFFontEncoding(f pdf.Font) (pdf.TextEncoding, bool) {
+	if f.V.IsNull() {
+		return nil, false
+	}
+	enc := f.V.Key("Encoding")
+	encName := ""
+	if enc.Kind() == pdf.Name {
+		encName = enc.Name()
+	}
+	multiByte := f.V.Key("Subtype").Name() == "Type0" ||
+		isUTF16CMapName(encName) ||
+		encName == "Identity-H" || encName == "Identity-V"
+
+	if toUnicode := f.V.Key("ToUnicode"); toUnicode.Kind() == pdf.Stream {
+		// dslipak/pdf's Font.Encoder() uses ToUnicode when Encoding is Identity-H
+		// or Null; for other encodings (e.g. Identity-V or WinAnsi with ToUnicode)
+		// parse the CMap stream directly.
+		if encName == "Identity-H" || enc.Kind() == pdf.Null {
+			return f.Encoder(), multiByte
+		}
+		if cm := parseToUnicodeCMap(toUnicode); cm != nil {
+			return cm, multiByte
+		}
+	}
+
+	if isUTF16CMapName(encName) {
+		return utf16BEEncoder{}, true
+	}
+
+	return f.Encoder(), multiByte
+}
+
+// isUTF16CMapName reports whether name is an Adobe predefined UTF-16BE or UCS-2
+// CJK CMap (e.g. UniGB-UTF16-H, UniGB-UCS2-H, UniCNS-UTF16-H, UniJIS-UTF16-H,
+// UniKS-UTF16-H and their vertical -V variants).
+func isUTF16CMapName(name string) bool {
+	u := strings.ToUpper(name)
+	return strings.HasPrefix(u, "UNI") && (strings.Contains(u, "-UTF16-") || strings.Contains(u, "-UCS2-"))
+}
+
+type utf16BEEncoder struct{}
+
+func (utf16BEEncoder) Decode(raw string) string {
+	return decodeUTF16BE(raw)
+}
+
+func decodeUTF16BE(raw string) string {
+	b := []byte(raw)
+	if len(b) >= 2 && b[0] == 0xFE && b[1] == 0xFF {
+		b = b[2:]
+	}
+	if len(b) < 2 {
+		return raw
+	}
+	n := len(b) / 2
+	u16 := make([]uint16, n)
+	for i := range n {
+		u16[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
+	}
+	return string(utf16.Decode(u16))
+}
+
+type cmapRange struct {
+	lo, hi string
+	dst    pdf.Value
+}
+
+type customCMap struct {
+	spaces [4][][2]string
+	chars  map[string]string
+	ranges []cmapRange
+}
+
+func (m *customCMap) Decode(raw string) string {
+	var b strings.Builder
+	for len(raw) > 0 {
+		matched := false
+		for n := 1; n <= 4 && n <= len(raw); n++ {
+			seg := raw[:n]
+			inSpace := len(m.spaces[n-1]) == 0
+			for _, sp := range m.spaces[n-1] {
+				if sp[0] <= seg && seg <= sp[1] {
+					inSpace = true
+					break
+				}
+			}
+			if !inSpace {
+				continue
+			}
+			if repl, ok := m.chars[seg]; ok {
+				b.WriteString(repl)
+				raw = raw[n:]
+				matched = true
+				break
+			}
+			for _, rg := range m.ranges {
+				if len(rg.lo) != n || seg < rg.lo || seg > rg.hi {
+					continue
+				}
+				if rg.dst.Kind() == pdf.String {
+					s := []byte(rg.dst.RawString())
+					if len(s) > 0 && seg != rg.lo {
+						delta := int(seg[len(seg)-1]) - int(rg.lo[len(rg.lo)-1])
+						s[len(s)-1] = byte(int(s[len(s)-1]) + delta)
+					}
+					b.WriteString(decodeUTF16BE(string(s)))
+				} else if rg.dst.Kind() == pdf.Array {
+					idx := int(seg[len(seg)-1]) - int(rg.lo[len(rg.lo)-1])
+					if idx >= 0 && idx < rg.dst.Len() && rg.dst.Index(idx).Kind() == pdf.String {
+						b.WriteString(decodeUTF16BE(rg.dst.Index(idx).RawString()))
+					}
+				}
+				raw = raw[n:]
+				matched = true
+				break
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			raw = raw[1:]
+		}
+	}
+	return b.String()
+}
+
+func parseToUnicodeCMap(strm pdf.Value) pdf.TextEncoding {
+	m := &customCMap{chars: map[string]string{}}
+	var section int
+	pdf.Interpret(strm, func(stk *pdf.Stack, op string) {
+		switch op {
+		case "begincodespacerange", "beginbfchar", "beginbfrange":
+			section = int(stk.Pop().Int64())
+		case "endcodespacerange":
+			if section <= 0 || stk.Len() < section*2 {
+				return
+			}
+			items := make([]pdf.Value, section*2)
+			for i := len(items) - 1; i >= 0; i-- {
+				items[i] = stk.Pop()
+			}
+			for i := 0; i+1 < len(items); i += 2 {
+				lo, hi := items[i].RawString(), items[i+1].RawString()
+				if len(lo) >= 1 && len(lo) <= 4 && len(lo) == len(hi) {
+					m.spaces[len(lo)-1] = append(m.spaces[len(lo)-1], [2]string{lo, hi})
+				}
+			}
+		case "endbfchar":
+			if section <= 0 || stk.Len() < section*2 {
+				return
+			}
+			items := make([]pdf.Value, section*2)
+			for i := len(items) - 1; i >= 0; i-- {
+				items[i] = stk.Pop()
+			}
+			for i := 0; i+1 < len(items); i += 2 {
+				m.chars[items[i].RawString()] = decodeUTF16BE(items[i+1].RawString())
+			}
+		case "endbfrange":
+			if section <= 0 || stk.Len() < section*3 {
+				return
+			}
+			items := make([]pdf.Value, section*3)
+			for i := len(items) - 1; i >= 0; i-- {
+				items[i] = stk.Pop()
+			}
+			for i := 0; i+2 < len(items); i += 3 {
+				m.ranges = append(m.ranges, cmapRange{
+					lo:  items[i].RawString(),
+					hi:  items[i+1].RawString(),
+					dst: items[i+2],
+				})
+			}
+		}
+	})
+	if len(m.chars) == 0 && len(m.ranges) == 0 {
+		return nil
+	}
+	return m
 }
 
 type pdfLine struct {
@@ -301,19 +781,6 @@ func lastRune(s string) rune {
 
 func isCJKRune(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
-}
-
-func cleanExtractedLines(raw string) string {
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	raw = strings.ReplaceAll(raw, "\r", "\n")
-	lines := strings.Split(raw, "\n")
-	out := make([]string, 0, len(lines))
-	for _, l := range lines {
-		if trimmed := strings.TrimSpace(l); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return strings.Join(out, "\n")
 }
 
 func extractDOCX(ctx context.Context, f *os.File, size int64) (string, error) {
