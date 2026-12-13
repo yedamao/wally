@@ -903,3 +903,45 @@ export async function saveMemoryFile(name: string, content: string): Promise<Mem
   if (!resp.ok) throw await requestError(resp);
   return resp.json();
 }
+
+export type SubagentStatus = "running" | "completed" | "failed" | "canceled";
+
+export interface SubagentTask {
+  id: string;
+  label: string;
+  prompt: string;
+  session_key: string;
+  channel?: string;
+  chat_id?: string;
+  status: SubagentStatus;
+  created_at: string;
+  finished_at?: string;
+  iterations?: number;
+  last_step?: string;
+  result?: string;
+  error?: string;
+}
+
+export interface SubagentList {
+  tasks: SubagentTask[];
+  running: number;
+  max_concurrent: number;
+}
+
+export async function listSubagents(): Promise<SubagentList> {
+  const resp = await fetch("subagents", { cache: "no-store" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
+
+export async function cancelSubagent(id: string): Promise<SubagentTask> {
+  const resp = await fetch("subagents/" + encodeURIComponent(id) + "/cancel", { method: "POST" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
+
+export async function clearFinishedSubagents(): Promise<{ cleared: number }> {
+  const resp = await fetch("subagents/finished", { method: "DELETE" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}

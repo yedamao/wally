@@ -41,6 +41,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/yedamao/wally/internal/agent/subagent"
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/channels"
 	"github.com/yedamao/wally/internal/cron"
@@ -257,6 +258,9 @@ type Options struct {
 	// Memory backs /ui/memory, /ui/memory/search and /ui/memory/files/{name}.
 	// Nil leaves those paths unmounted (404).
 	Memory *memory.Recaller
+	// Subagents backs /ui/subagents, /ui/subagents/{id}/cancel and
+	// /ui/subagents/finished. Nil leaves those paths unmounted (404).
+	Subagents *subagent.Manager
 }
 
 // Status is the body of GET /ui/status: a read-only overview for the
@@ -348,6 +352,7 @@ type Channel struct {
 	// channelConfig is Options.ChannelConfig.
 	channelConfig ChannelConfigStore
 	memory        *memory.Recaller
+	subagents     *subagent.Manager
 
 	mu      sync.Mutex
 	started bool
@@ -380,7 +385,7 @@ func New(cfg Config, deps channels.Deps, opts Options) (*Channel, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Channel{bus: deps.Bus, log: log, sessions: opts.Sessions, status: opts.Status, settings: opts.Settings, skills: opts.Skills, workspace: opts.Workspace, cron: opts.Cron, pairing: opts.Pairing, mcp: opts.MCP, providers: opts.Providers, models: opts.Models, tester: opts.ProviderTester, mcpTester: opts.MCPTester, mcpOAuth: opts.MCPOAuth, gateway: opts.Gateway, channelConfig: opts.ChannelConfig, memory: opts.Memory, auth: a, conns: map[string]map[*websocket.Conn]struct{}{}}, nil
+	return &Channel{bus: deps.Bus, log: log, sessions: opts.Sessions, status: opts.Status, settings: opts.Settings, skills: opts.Skills, workspace: opts.Workspace, cron: opts.Cron, pairing: opts.Pairing, mcp: opts.MCP, providers: opts.Providers, models: opts.Models, tester: opts.ProviderTester, mcpTester: opts.MCPTester, mcpOAuth: opts.MCPOAuth, gateway: opts.Gateway, channelConfig: opts.ChannelConfig, memory: opts.Memory, subagents: opts.Subagents, auth: a, conns: map[string]map[*websocket.Conn]struct{}{}}, nil
 }
 
 // Name implements channels.Channel.
@@ -431,6 +436,11 @@ func (c *Channel) Mount(mux *http.ServeMux) {
 		mux.Handle("GET "+MemoryPath, a.protect(http.HandlerFunc(c.serveMemory)))
 		mux.Handle("GET "+MemorySearchPath, a.protect(http.HandlerFunc(c.searchMemory)))
 		mux.Handle("PUT "+MemoryFilePath, a.protect(sameOrigin.Handler(http.HandlerFunc(c.putMemoryFile))))
+	}
+	if c.subagents != nil {
+		mux.Handle("GET "+SubagentsPath, a.protect(http.HandlerFunc(c.serveSubagents)))
+		mux.Handle("POST "+SubagentsPath+"/{id}/cancel", a.protect(sameOrigin.Handler(http.HandlerFunc(c.cancelSubagent))))
+		mux.Handle("DELETE "+SubagentsFinishedPath, a.protect(sameOrigin.Handler(http.HandlerFunc(c.clearFinishedSubagents))))
 	}
 	if c.cron != nil {
 		mux.Handle("GET "+CronPath, a.protect(http.HandlerFunc(c.serveCron)))

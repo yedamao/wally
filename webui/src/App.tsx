@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { getStatus, listMCP, type ChatEntry, type MCPList, type Status } from "./api";
+import { getStatus, listMCP, listSubagents, type ChatEntry, type MCPList, type Status, type SubagentList } from "./api";
 import { getAuth, logout, onSignInRequired } from "./auth";
 import { avatarColor, avatarLetter } from "./avatar";
 import { ChannelsPage } from "./ChannelsPage";
@@ -19,11 +19,12 @@ import { RestartButton } from "./RestartGateway";
 import { duration } from "./settings";
 import { SkillsPage } from "./SkillsPage";
 import { StatusPage } from "./StatusPage";
+import { TasksPage } from "./TasksPage";
 import { ToolsPage } from "./ToolsPage";
 import { useChat, type Connection } from "./useChat";
 
 type Gate = "checking" | "sign-in" | "ready";
-type SettingsView = "status" | "channels" | "cron" | "models" | "providers" | "skills" | "memory" | "tools" | "mcp" | "appearance";
+type SettingsView = "status" | "channels" | "tasks" | "cron" | "models" | "providers" | "skills" | "memory" | "tools" | "mcp" | "appearance";
 type View = "chat" | SettingsView;
 
 // The settings shell's nav: groups of pages, each with its icon.
@@ -49,7 +50,13 @@ const NAV: { group: MessageKey; items: { id: SettingsView; label: MessageKey; ic
     ],
   },
   { group: "nav.groups.channels", items: [{ id: "channels", label: "nav.channels", icon: "radio" }] },
-  { group: "nav.groups.automation", items: [{ id: "cron", label: "nav.cron", icon: "clock" }] },
+  {
+    group: "nav.groups.automation",
+    items: [
+      { id: "tasks", label: "nav.tasks", icon: "activity" },
+      { id: "cron", label: "nav.cron", icon: "clock" },
+    ],
+  },
   { group: "nav.groups.preferences", items: [{ id: "appearance", label: "nav.appearance", icon: "settings" }] },
 ];
 
@@ -335,6 +342,7 @@ function SettingsShell({ view, conn, onGo }: { view: SettingsView; conn: Connect
   const [status, setStatus] = useState<Status | null>(null);
   const [statusFailed, setStatusFailed] = useState(false);
   const [mcp, setMCP] = useState<MCPList | null>(null);
+  const [subagents, setSubagents] = useState<SubagentList | null>(null);
   const [navOpen, setNavOpen] = useState(false);
 
   // The nav's counts and the gateway card refresh on each page change.
@@ -347,10 +355,18 @@ function SettingsShell({ view, conn, onGo }: { view: SettingsView; conn: Connect
       () => setStatusFailed(true),
     );
     listMCP().then(setMCP, () => setMCP(null));
+    listSubagents().then(setSubagents, () => setSubagents(null));
   }, [view]);
 
   const counts: Partial<Record<SettingsView, ReactNode>> = {};
   if (status?.channels?.length) counts.channels = <span className="count">{status.channels.length}</span>;
+  if (subagents?.running) {
+    counts.tasks = (
+      <span className="count" title={t("nav.tasksRunning", { count: subagents.running })}>
+        {subagents.running}
+      </span>
+    );
+  }
   if (mcp) {
     const warn = mcp.restart_required.length + mcp.servers.filter((s) => s.enabled && s.state === "failed").length;
     counts.mcp = warn ? (
@@ -431,6 +447,7 @@ function SettingsShell({ view, conn, onGo }: { view: SettingsView; conn: Connect
           <ConnectionPill conn={conn} />
         </header>
         {view === "status" && <StatusPage />}
+        {view === "tasks" && <TasksPage />}
         {view === "cron" && <CronPage />}
         {view === "channels" && <ChannelsPage />}
         {view === "models" && <ModelsPage />}

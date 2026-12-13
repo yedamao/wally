@@ -447,6 +447,27 @@ func (m *Manager) Get(id string) (Task, bool) {
 	return e.task, true
 }
 
+// MaxConcurrent returns the configured maximum number of concurrent
+// background subagents.
+func (m *Manager) MaxConcurrent() int {
+	return m.maxConcurrent
+}
+
+// ClearFinished removes completed, failed, and canceled tasks from memory,
+// keeping any running tasks intact. It returns the number of tasks removed.
+func (m *Manager) ClearFinished() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cleared := 0
+	for id, e := range m.tasks {
+		if e.task.Status != StatusRunning {
+			delete(m.tasks, id)
+			cleared++
+		}
+	}
+	return cleared
+}
+
 // Cancel stops a running background task. If sessionKey is non-empty,
 // tasks belonging to a different session are treated as ErrNotFound.
 func (m *Manager) Cancel(id, sessionKey string) (Task, error) {
