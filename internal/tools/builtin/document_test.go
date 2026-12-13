@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func buildTestDOCX(t *testing.T, members map[string]string) []byte {
@@ -269,6 +270,82 @@ func TestReadFilePDFToUnicodeCJK(t *testing.T) {
 	res := run(t, NewReadFile(ws), map[string]any{"path": "cjk.pdf"})
 	if res.IsError || !strings.Contains(res.Content, "你好") {
 		t.Fatalf("read_file(cjk.pdf) = %+v, want 你好", res)
+	}
+}
+
+func encodeUTF16BEHex(s string) string {
+	u16 := utf16.Encode([]rune(s))
+	var b strings.Builder
+	b.WriteByte('<')
+	for _, v := range u16 {
+		fmt.Fprintf(&b, "%04X", v)
+	}
+	b.WriteByte('>')
+	return b.String()
+}
+
+func TestReadFilePDFPredefinedUTF16CJKAndXObject(t *testing.T) {
+	ws := newWS(t)
+
+	// Reproduces Chinese tax-bureau PDFs using /Encoding /UniGB-UTF16-H
+	// (SimHei) without an embedded /ToUnicode stream, plus a Form XObject.
+	titleHex := encodeUTF16BEHex("国家税务总局电子发票")
+	noHex := encodeUTF16BEHex("No.20261213")
+	xobjHex := encodeUTF16BEHex("金额：¥128.50")
+
+	pageStream := fmt.Sprintf("BT /F1 14 Tf 72 720 Td %s Tj 0 -20 Td %s Tj ET\nq 1 0 0 1 72 660 cm /X1 Do Q", titleHex, noHex)
+	formStream := fmt.Sprintf("BT /F1 12 Tf 0 0 Td %s Tj ET", xobjHex)
+
+	objs := []string{
+		`<< /Type /Catalog /Pages 2 0 R >>`,
+		`<< /Type /Pages /Kids [3 0 R] /Count 1 >>`,
+		`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> /XObject << /X1 5 0 R >> >> /Contents 6 0 R >>`,
+		`<< /Type /Font /Subtype /Type0 /BaseFont /SimHei /Encoding /UniGB-UTF16-H >>`,
+		fmt.Sprintf("<< /Type /XObject /Subtype /Form /BBox [0 0 300 50] /Resources << /Font << /F1 4 0 R >> >> /Length %d >>\nstream\n%s\nendstream", len(formStream), formStream),
+		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(pageStream), pageStream),
+	}
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objs)+1)
+	for i, body := range objs {
+		offsets[i+1] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+	xrefStart := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n", len(objs)+1)
+	buf.WriteString("0000000000 65535 f \n")
+	for i := 1; i <= len(objs); i++ {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", offsets[i])
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xrefStart)
+
+	if err := os.WriteFile(filepath.Join(ws.Root, "tax.pdf"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := run(t, NewReadFile(ws), map[string]any{"path": "tax.pdf"})
+	if res.IsError {
+		t.Fatalf("read_file(tax.pdf) failed: %s", res.Content)
+	}
+	for _, want := range []string{"国家税务总局电子发票", "No.20261213", "金额：¥128.50"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("tax.pdf output missing %q:\n%s", want, res.Content)
+		}
+	}
+	if strings.ContainsRune(res.Content, 0) {
+		t.Errorf("tax.pdf output contains NUL bytes: %q", res.Content)
+	}
+
+	// Verify CMap name helper matches all standard Adobe Unicode CJK CMaps.
+	for _, name := range []string{"UniGB-UTF16-H", "UniGB-UCS2-H", "UniCNS-UTF16-V", "UniJIS-UTF16-H", "UniKS-UTF16-H"} {
+		if !isUTF16CMapName(name) {
+			t.Errorf("isUTF16CMapName(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"WinAnsiEncoding", "Identity-H", "MacRomanEncoding"} {
+		if isUTF16CMapName(name) {
+			t.Errorf("isUTF16CMapName(%q) = true, want false", name)
+		}
 	}
 }
 
