@@ -25,6 +25,19 @@ and work even when `exec` is disabled:
   `glob` filter, `ignore_case`, `context_lines` (0–5), `include_hidden`, and
   `max_results` (default 50, max 200).
 
+## Document Reading (`.pdf` & `.docx`)
+
+`read_file` natively extracts text from PDF (`.pdf`) and Word (`.docx`)
+documents in pure Go — no external binaries required — while keeping the same
+`os.Root` containment (including read-only `tools.allowedPaths`) and
+`offset`/`limit` line pagination:
+
+- **PDF:** extracts positioned text per page (`--- Page N / M ---` for
+  multi-page PDFs), supports `ToUnicode` font maps, and reports scanned
+  image-only PDFs clearly (50 MiB file cap, 500-page cap).
+- **DOCX:** extracts headings (`#`–`######`), paragraphs, tables (`col1 | col2`),
+  and footnotes while skipping deleted tracked changes and field codes.
+
 ## Web Search & Fetch
 
 `web_search` is enabled by default whenever `tools.web.enable` is true, using
