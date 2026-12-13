@@ -35,7 +35,7 @@ func NewReadFile(ws *security.Workspace) *ReadFile { return &ReadFile{ws: ws} }
 
 func (*ReadFile) Name() string { return "read_file" }
 func (*ReadFile) Description() string {
-	return "Read a text file. Output is line-numbered (\"N| line\"); use offset/limit to page through large files."
+	return "Read a text, PDF (.pdf), or Word (.docx) file. Output is line-numbered (\"N| line\"); use offset/limit to page through large files."
 }
 func (*ReadFile) ReadOnly() bool { return true }
 func (*ReadFile) Parameters() map[string]any {
@@ -73,7 +73,18 @@ func (t *ReadFile) Execute(ctx context.Context, raw json.RawMessage) tools.Resul
 	defer f.Close()
 
 	br := bufio.NewReader(f)
-	if head, _ := br.Peek(binarySniffBytes); bytes.IndexByte(head, 0) >= 0 {
+	head, _ := br.Peek(binarySniffBytes)
+	if kind := detectDocument(args.Path, head); kind != docNone {
+		info, err := f.Stat()
+		if err != nil {
+			return tools.Errorf("read %s: %v", args.Path, err)
+		}
+		extracted, err := extractDocument(ctx, kind, f, info.Size())
+		if err != nil {
+			return tools.Errorf("read %s: %v", args.Path, err)
+		}
+		br = bufio.NewReader(strings.NewReader(extracted))
+	} else if bytes.IndexByte(head, 0) >= 0 {
 		return tools.Errorf("%s appears to be a binary file", args.Path)
 	}
 
