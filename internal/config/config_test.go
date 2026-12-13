@@ -303,6 +303,18 @@ func TestValidate(t *testing.T) {
 		{"allowed paths bad mode", func(c *Config) {
 			c.Tools.AllowedPaths = []AllowedPathConfig{{Path: "/tmp/notes", Mode: "write"}}
 		}, "tools.allowedPaths[0].mode must be \"ro\" or \"rw\""},
+		{"approval valid", func(c *Config) {
+			c.Tools.Approval = ApprovalConfig{Mode: ApprovalModeWrites, Tools: []string{"mcp_*"}, TimeoutS: 90}
+		}, ""},
+		{"approval bad mode", func(c *Config) {
+			c.Tools.Approval.Mode = "always"
+		}, "tools.approval.mode"},
+		{"approval low timeout", func(c *Config) {
+			c.Tools.Approval.TimeoutS = 5
+		}, "tools.approval.timeoutS"},
+		{"approval empty tool", func(c *Config) {
+			c.Tools.Approval.Tools = []string{"exec", " "}
+		}, "tools.approval.tools[1]"},
 		{"fetch bytes", func(c *Config) { c.Tools.Web.FetchMaxBytes = -1 }, "fetchMaxBytes"},
 		{"web search", func(c *Config) {
 			c.Tools.Web.Search = WebSearchConfig{Provider: "deepseek", MaxResults: 50, Timeout: 300}

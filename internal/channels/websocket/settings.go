@@ -63,14 +63,22 @@ type AllowedPath struct {
 	Mode string `json:"mode"`
 }
 
+// ApprovalSettings are the editable fields of tools.approval.
+type ApprovalSettings struct {
+	Mode     string   `json:"mode"`
+	Tools    []string `json:"tools"`
+	TimeoutS int      `json:"timeout_s"`
+}
+
 // ToolSettings are the editable tool switches.
 type ToolSettings struct {
-	RestrictToWorkspace bool          `json:"restrict_to_workspace"`
-	AllowedPaths        []AllowedPath `json:"allowed_paths"`
-	Exec                bool          `json:"exec"`
-	WebFetch            bool          `json:"web_fetch"`
-	Browser             bool          `json:"browser"`
-	ExecSandbox         string        `json:"exec_sandbox"`
+	RestrictToWorkspace bool             `json:"restrict_to_workspace"`
+	AllowedPaths        []AllowedPath    `json:"allowed_paths"`
+	Approval            ApprovalSettings `json:"approval"`
+	Exec                bool             `json:"exec"`
+	WebFetch            bool             `json:"web_fetch"`
+	Browser             bool             `json:"browser"`
+	ExecSandbox         string           `json:"exec_sandbox"`
 	// ImageGeneration is the generate_image tool's setting; its
 	// provider's key stays in providers.<provider>.apiKey.
 	ImageGeneration ImageGenerationSettings `json:"image_generation"`
@@ -165,6 +173,7 @@ type SettingsPatch struct {
 type ToolSettingsPatch struct {
 	RestrictToWorkspace *bool                 `json:"restrict_to_workspace"`
 	AllowedPaths        *[]AllowedPath        `json:"allowed_paths"`
+	Approval            *ApprovalPatch        `json:"approval"`
 	Exec                *bool                 `json:"exec"`
 	WebFetch            *bool                 `json:"web_fetch"`
 	Browser             *bool                 `json:"browser"`
@@ -175,6 +184,13 @@ type ToolSettingsPatch struct {
 	SSRFWhitelist    *[]string       `json:"ssrf_whitelist"`
 	WebSearch        *WebSearchPatch `json:"web_search"`
 	WebFetchProvider *string         `json:"web_fetch_provider"`
+}
+
+// ApprovalPatch changes ApprovalSettings.
+type ApprovalPatch struct {
+	Mode     *string   `json:"mode"`
+	Tools    *[]string `json:"tools"`
+	TimeoutS *int      `json:"timeout_s"`
 }
 
 // WebSearchPatch changes WebSearchSettings.
@@ -210,6 +226,7 @@ var patchSchema = map[string]any{
 	"tools": map[string]any{
 		"restrict_to_workspace": nil,
 		"allowed_paths":         []any{map[string]any{"path": nil, "mode": nil}},
+		"approval":              map[string]any{"mode": nil, "tools": []any{nil}, "timeout_s": nil},
 		"exec":                  nil, "web_fetch": nil, "browser": nil, "exec_sandbox": nil, "image_generation": map[string]any{
 			"enabled": nil, "provider": nil, "model": nil, "default_aspect_ratio": nil, "default_image_size": nil, "max_images_per_turn": nil,
 		}, "ssrf_whitelist": []any{nil}, "web_search": map[string]any{"provider": nil, "base_url": nil, "max_results": nil, "timeout": nil},
@@ -347,6 +364,9 @@ func fillSettings(v SettingsView) SettingsView {
 	}
 	if v.Settings.Tools.AllowedPaths == nil {
 		v.Settings.Tools.AllowedPaths = []AllowedPath{}
+	}
+	if v.Settings.Tools.Approval.Tools == nil {
+		v.Settings.Tools.Approval.Tools = []string{}
 	}
 	if v.Settings.Tools.SSRFWhitelist == nil {
 		v.Settings.Tools.SSRFWhitelist = []string{}

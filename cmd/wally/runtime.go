@@ -204,9 +204,10 @@ type agentRuntime struct {
 	*setup
 	// ssrf is the SSRF policy of web_fetch (tools.ssrfWhitelist), which
 	// the channels apply to remote media URLs too.
-	ssrf     *security.Policy
-	loop     *agent.Loop
-	sessions *session.Manager
+	ssrf      *security.Policy
+	approvals *tools.ApprovalGate
+	loop      *agent.Loop
+	sessions  *session.Manager
 	// mcp is not connected yet: the command connects it before the first
 	// turn, so it decides how long to wait and how to report.
 	mcp *mcp.Manager
@@ -302,7 +303,24 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 	if err != nil {
 		return nil, err
 	}
-	reg := tools.NewRegistry()
+	var promptApproval tools.ApprovalPromptFunc
+	if opts.bus != nil {
+		promptApproval = func(ctx context.Context, req tools.ApprovalRequest) error {
+			return opts.bus.PublishOutbound(ctx, bus.OutboundMessage{
+				Channel:  req.Channel,
+				ChatID:   req.ChatID,
+				Content:  tools.FormatApprovalPrompt(req),
+				Buttons:  tools.ApprovalButtons(req),
+				Metadata: req.Metadata,
+			})
+		}
+	}
+	approvals := tools.NewApprovalGate(tools.ApprovalPolicy{
+		Mode:    cfg.Tools.Approval.EffectiveMode(),
+		Tools:   cfg.Tools.Approval.Tools,
+		Timeout: time.Duration(cfg.Tools.Approval.EffectiveTimeoutS()) * time.Second,
+	}, promptApproval)
+	reg := tools.NewRegistry(tools.WithApprover(approvals))
 	// Search and fetch keys are resolved here and never saved.
 	searchKey := cfg.WebSearchAPIKey(a.getenv)
 	deepSeekKey := cfg.DeepSeekToolsAPIKey(a.getenv)
@@ -341,7 +359,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 			return nil, err
 		}
 	}
-	rt = &agentRuntime{setup: s, ssrf: ssrf}
+	rt = &agentRuntime{setup: s, ssrf: ssrf, approvals: approvals}
 	rt.cron, err = cron.NewService(cron.ServiceConfig{Store: cron.NewStore(ws.Root), Run: rt.runCronJob, Logger: logger})
 	if err != nil {
 		return nil, err
@@ -420,6 +438,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		MaxHistoryMessages: d.MaxHistoryMessages,
 		Consolidator:       consolidator,
 		Hooks:              opts.hooks,
+		Approvals:          approvals,
 		Tracer:             s.tracer,
 		Logger:             logger,
 	})

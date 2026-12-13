@@ -33,6 +33,7 @@ var validName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // concurrent use.
 type Registry struct {
 	maxResultChars int
+	approver       *ApprovalGate
 
 	mu    sync.RWMutex
 	tools map[string]Tool
@@ -45,6 +46,12 @@ type Option func(*Registry)
 // WithMaxResultChars sets the result truncation cap. n <= 0 disables it.
 func WithMaxResultChars(n int) Option {
 	return func(r *Registry) { r.maxResultChars = n }
+}
+
+// WithApprover attaches an ApprovalGate that authorizes matching tool calls
+// before Execute runs them.
+func WithApprover(g *ApprovalGate) Option {
+	return func(r *Registry) { r.approver = g }
 }
 
 // NewRegistry returns an empty registry.
@@ -132,6 +139,7 @@ func (r *Registry) CloneExcept(exclude ...string) *Registry {
 	defer r.mu.RUnlock()
 	out := &Registry{
 		maxResultChars: r.maxResultChars,
+		approver:       r.approver,
 		tools:          make(map[string]Tool, len(r.tools)),
 	}
 	for name, t := range r.tools {
@@ -216,6 +224,11 @@ func (r *Registry) execute(ctx context.Context, name string, args json.RawMessag
 	}()
 	if err := ctx.Err(); err != nil {
 		return Errorf("executing %s: %v", name, err)
+	}
+	if r.approver != nil {
+		if err := r.approver.Authorize(ctx, t, raw); err != nil {
+			return Errorf("tool '%s' not executed: %v", name, err)
+		}
 	}
 	return t.Execute(ctx, raw)
 }

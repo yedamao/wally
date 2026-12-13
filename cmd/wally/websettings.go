@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/yedamao/wally/internal/channels/telegram"
@@ -18,6 +19,7 @@ import (
 	"github.com/yedamao/wally/internal/config"
 	"github.com/yedamao/wally/internal/security"
 	"github.com/yedamao/wally/internal/security/sandbox"
+	"github.com/yedamao/wally/internal/tools"
 )
 
 // maxModelLen caps a model name set from the WebUI.
@@ -42,7 +44,11 @@ const (
 )
 
 // ssrfWhitelistSetting is tools.ssrfWhitelist's dotted settings path.
-const ssrfWhitelistSetting = "tools.ssrf_whitelist"
+const (
+	ssrfWhitelistSetting = "tools.ssrf_whitelist"
+	approvalSetting      = "tools.approval"
+	maxApprovalTools     = 64
+)
 
 // editableChannels are the channels whose "enabled" flag the WebUI may
 // set, and only when their section is already in the config file: a
@@ -74,6 +80,9 @@ type webSettings struct {
 	// without the lock held: the gateway retries the MCP servers that are
 	// not connected, which it may have refused before.
 	ssrfApplied func()
+	// approvals, when set, is the running gateway's tool approval gate;
+	// changes to tools.approval apply to it at once without a restart.
+	approvals *tools.ApprovalGate
 	// getenv tells where web_search's key would come from.
 	getenv func(string) string
 
@@ -128,6 +137,9 @@ func (s *webSettings) UpdateSettings(p websocket.SettingsPatch) (websocket.Setti
 			go s.ssrfApplied()
 		}
 	}
+	if p.Tools != nil && p.Tools.Approval != nil && s.applyApproval(cfg.Tools.Approval) {
+		applied = append(applied, approvalSetting)
+	}
 	v := s.view(cfg)
 	v.Applied = applied
 	return v, nil
@@ -146,6 +158,22 @@ func (s *webSettings) applySSRF(list []string) bool {
 	}
 	s.ssrf.SetWhitelist(wl)
 	s.running.Tools.SSRFWhitelist = slices.Clone(list)
+	return true
+}
+
+func (s *webSettings) applyApproval(ap config.ApprovalConfig) bool {
+	next := approvalSettingsOf(ap)
+	if s.approvals == nil || (next.Mode == s.running.Tools.Approval.Mode &&
+		next.TimeoutS == s.running.Tools.Approval.TimeoutS &&
+		slices.Equal(next.Tools, s.running.Tools.Approval.Tools)) {
+		return false
+	}
+	s.approvals.SetPolicy(tools.ApprovalPolicy{
+		Mode:    next.Mode,
+		Tools:   next.Tools,
+		Timeout: time.Duration(next.TimeoutS) * time.Second,
+	})
+	s.running.Tools.Approval = next
 	return true
 }
 
@@ -188,6 +216,7 @@ func settingsOf(cfg *config.Config) websocket.Settings {
 		Tools: websocket.ToolSettings{
 			RestrictToWorkspace: cfg.Tools.RestrictToWorkspace,
 			AllowedPaths:        allowedPathsOf(cfg.Tools.AllowedPaths),
+			Approval:            approvalSettingsOf(cfg.Tools.Approval),
 			Exec:                cfg.Tools.Exec.Enable,
 			WebFetch:            cfg.Tools.Web.Enable,
 			Browser:             cfg.Tools.Browser.Enable,
@@ -245,6 +274,8 @@ func settingsDiff(saved, running websocket.Settings) []string {
 	add("fallbackModels", !slices.Equal(saved.FallbackModels, running.FallbackModels))
 	add("tools.restrict_to_workspace", saved.Tools.RestrictToWorkspace != running.Tools.RestrictToWorkspace)
 	add("tools.allowed_paths", !slices.Equal(saved.Tools.AllowedPaths, running.Tools.AllowedPaths))
+	sa, ra := saved.Tools.Approval, running.Tools.Approval
+	add(approvalSetting, sa.Mode != ra.Mode || sa.TimeoutS != ra.TimeoutS || !slices.Equal(sa.Tools, ra.Tools))
 	add("tools.exec", saved.Tools.Exec != running.Tools.Exec)
 	add("tools.web_fetch", saved.Tools.WebFetch != running.Tools.WebFetch)
 	add("tools.browser", saved.Tools.Browser != running.Tools.Browser)
@@ -323,6 +354,11 @@ func applySettings(cfg *config.Config, p websocket.SettingsPatch) error {
 				return err
 			}
 			cfg.Tools.AllowedPaths = list
+		}
+		if t.Approval != nil {
+			if err := applyApprovalPatch(&cfg.Tools.Approval, *t.Approval); err != nil {
+				return err
+			}
 		}
 		if t.Exec != nil {
 			cfg.Tools.Exec.Enable = *t.Exec
@@ -692,4 +728,56 @@ func checkAllowedPaths(in []websocket.AllowedPath) ([]config.AllowedPathConfig, 
 		out = append(out, config.AllowedPathConfig{Path: p, Mode: mode})
 	}
 	return out, nil
+}
+
+func approvalSettingsOf(ap config.ApprovalConfig) websocket.ApprovalSettings {
+	list := make([]string, 0, len(ap.Tools))
+	for _, t := range ap.Tools {
+		if s := strings.TrimSpace(t); s != "" {
+			list = append(list, s)
+		}
+	}
+	return websocket.ApprovalSettings{
+		Mode:     ap.EffectiveMode(),
+		Tools:    list,
+		TimeoutS: ap.EffectiveTimeoutS(),
+	}
+}
+
+func applyApprovalPatch(ap *config.ApprovalConfig, p websocket.ApprovalPatch) error {
+	const at = "tools.approval."
+	if p.Mode != nil {
+		mode, err := checkChoice(at+"mode", *p.Mode, config.ApprovalModes)
+		if err != nil {
+			return err
+		}
+		ap.Mode = mode
+	}
+	if p.TimeoutS != nil {
+		n := *p.TimeoutS
+		if n < config.MinApprovalTimeoutS || n > config.MaxApprovalTimeoutS {
+			return fmt.Errorf("%stimeout_s must be in [%d, %d], got %d", at, config.MinApprovalTimeoutS, config.MaxApprovalTimeoutS, n)
+		}
+		ap.TimeoutS = n
+	}
+	if p.Tools != nil {
+		if len(*p.Tools) > maxApprovalTools {
+			return fmt.Errorf("%stools must have at most %d entries", at, maxApprovalTools)
+		}
+		out := make([]string, 0, len(*p.Tools))
+		seen := map[string]bool{}
+		for i, raw := range *p.Tools {
+			v, err := checkWord(fmt.Sprintf("%stools[%d]", at, i), raw, 64)
+			if err != nil {
+				return err
+			}
+			if seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+		ap.Tools = out
+	}
+	return nil
 }

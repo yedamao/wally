@@ -51,6 +51,7 @@ import (
 	"github.com/yedamao/wally/internal/security"
 	"github.com/yedamao/wally/internal/session"
 	"github.com/yedamao/wally/internal/skills"
+	"github.com/yedamao/wally/internal/tools"
 	"github.com/yedamao/wally/internal/webui"
 )
 
@@ -261,6 +262,9 @@ type Options struct {
 	// Subagents backs /ui/subagents, /ui/subagents/{id}/cancel and
 	// /ui/subagents/finished. Nil leaves those paths unmounted (404).
 	Subagents *subagent.Manager
+	// Approvals backs /ui/approvals and /ui/approvals/{id}. Nil leaves
+	// those paths unmounted (404).
+	Approvals *tools.ApprovalGate
 }
 
 // Status is the body of GET /ui/status: a read-only overview for the
@@ -353,6 +357,7 @@ type Channel struct {
 	channelConfig ChannelConfigStore
 	memory        *memory.Recaller
 	subagents     *subagent.Manager
+	approvals     *tools.ApprovalGate
 
 	mu      sync.Mutex
 	started bool
@@ -385,7 +390,7 @@ func New(cfg Config, deps channels.Deps, opts Options) (*Channel, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Channel{bus: deps.Bus, log: log, sessions: opts.Sessions, status: opts.Status, settings: opts.Settings, skills: opts.Skills, workspace: opts.Workspace, cron: opts.Cron, pairing: opts.Pairing, mcp: opts.MCP, providers: opts.Providers, models: opts.Models, tester: opts.ProviderTester, mcpTester: opts.MCPTester, mcpOAuth: opts.MCPOAuth, gateway: opts.Gateway, channelConfig: opts.ChannelConfig, memory: opts.Memory, subagents: opts.Subagents, auth: a, conns: map[string]map[*websocket.Conn]struct{}{}}, nil
+	return &Channel{bus: deps.Bus, log: log, sessions: opts.Sessions, status: opts.Status, settings: opts.Settings, skills: opts.Skills, workspace: opts.Workspace, cron: opts.Cron, pairing: opts.Pairing, mcp: opts.MCP, providers: opts.Providers, models: opts.Models, tester: opts.ProviderTester, mcpTester: opts.MCPTester, mcpOAuth: opts.MCPOAuth, gateway: opts.Gateway, channelConfig: opts.ChannelConfig, memory: opts.Memory, subagents: opts.Subagents, approvals: opts.Approvals, auth: a, conns: map[string]map[*websocket.Conn]struct{}{}}, nil
 }
 
 // Name implements channels.Channel.
@@ -441,6 +446,10 @@ func (c *Channel) Mount(mux *http.ServeMux) {
 		mux.Handle("GET "+SubagentsPath, a.protect(http.HandlerFunc(c.serveSubagents)))
 		mux.Handle("POST "+SubagentsPath+"/{id}/cancel", a.protect(sameOrigin.Handler(http.HandlerFunc(c.cancelSubagent))))
 		mux.Handle("DELETE "+SubagentsFinishedPath, a.protect(sameOrigin.Handler(http.HandlerFunc(c.clearFinishedSubagents))))
+	}
+	if c.approvals != nil {
+		mux.Handle("GET "+ApprovalsPath, a.protect(http.HandlerFunc(c.serveApprovals)))
+		mux.Handle("POST "+ApprovalsPath+"/{id}", a.protect(sameOrigin.Handler(http.HandlerFunc(c.resolveApproval))))
 	}
 	if c.cron != nil {
 		mux.Handle("GET "+CronPath, a.protect(http.HandlerFunc(c.serveCron)))

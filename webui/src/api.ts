@@ -93,6 +93,14 @@ export interface AllowedPath {
   mode: "ro" | "rw";
 }
 
+export type ApprovalMode = "off" | "exec" | "writes" | "custom";
+
+export interface ApprovalSettings {
+  mode: ApprovalMode;
+  tools: string[] | null;
+  timeout_s: number;
+}
+
 export interface Settings {
   model: string;
   provider: string;
@@ -101,6 +109,7 @@ export interface Settings {
   tools: {
     restrict_to_workspace?: boolean;
     allowed_paths?: AllowedPath[] | null;
+    approval?: ApprovalSettings;
     exec: boolean;
     web_fetch: boolean;
     browser: boolean;
@@ -160,9 +169,14 @@ export interface SettingsPatch {
   provider?: string;
   /** Replaces the whole list; [] clears it. */
   fallbackModels?: FallbackModel[];
-  tools?: Partial<Omit<Settings["tools"], "image_generation" | "ssrf_whitelist" | "web_search" | "allowed_paths">> & {
+  tools?: Partial<Omit<Settings["tools"], "image_generation" | "ssrf_whitelist" | "web_search" | "allowed_paths" | "approval">> & {
     /** Replaces the whole list; [] clears it. */
     allowed_paths?: AllowedPath[];
+    approval?: {
+      mode?: ApprovalMode;
+      tools?: string[];
+      timeout_s?: number;
+    };
     image_generation?: Partial<ImageGenerationSettings>;
     web_search?: Partial<Omit<WebSearchSettings, "key_source">>;
     /** Replaces the whole list; [] clears it. */
@@ -942,6 +956,41 @@ export async function cancelSubagent(id: string): Promise<SubagentTask> {
 
 export async function clearFinishedSubagents(): Promise<{ cleared: number }> {
   const resp = await fetch("subagents/finished", { method: "DELETE" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
+
+export type ApprovalDecision = "allow" | "allow_session" | "deny";
+
+export interface ApprovalRequest {
+  id: string;
+  tool: string;
+  summary: string;
+  args: string;
+  session_key: string;
+  channel?: string;
+  chat_id?: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface ApprovalList {
+  approvals: ApprovalRequest[];
+}
+
+export async function listApprovals(sessionKey?: string): Promise<ApprovalList> {
+  const qs = sessionKey ? "?session_key=" + encodeURIComponent(sessionKey) : "";
+  const resp = await fetch("approvals" + qs, { cache: "no-store" });
+  if (!resp.ok) throw await requestError(resp);
+  return resp.json();
+}
+
+export async function resolveApproval(id: string, decision: ApprovalDecision): Promise<{ request: ApprovalRequest; decision: ApprovalDecision }> {
+  const resp = await fetch("approvals/" + encodeURIComponent(id), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decision }),
+  });
   if (!resp.ok) throw await requestError(resp);
   return resp.json();
 }

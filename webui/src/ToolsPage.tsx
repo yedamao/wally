@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { getSettings, saveSettings, type AllowedPath, type ImageGenerationSettings, type Settings, type SettingsChoices, type WebSearchSettings } from "./api";
+import { getSettings, saveSettings, type AllowedPath, type ApprovalMode, type ApprovalSettings, type ImageGenerationSettings, type Settings, type SettingsChoices, type WebSearchSettings } from "./api";
 import { Row, Switch } from "./FormControls";
 import { Icon } from "./Icon";
 import { RestartButton, RestartGateway } from "./RestartGateway";
@@ -50,6 +50,7 @@ export function ToolsPage() {
   };
   const image = <K extends keyof ImageGenerationSettings>(key: K, value: ImageGenerationSettings[K]) => edit((settings) => ({ ...settings, tools: { ...settings.tools, image_generation: { ...settings.tools.image_generation, [key]: value } } }));
   const search = <K extends keyof WebSearchSettings>(key: K, value: WebSearchSettings[K]) => edit((settings) => settings.tools.web_search ? ({ ...settings, tools: { ...settings.tools, web_search: { ...settings.tools.web_search, [key]: value } } }) : settings);
+  const approval = <K extends keyof ApprovalSettings>(key: K, value: ApprovalSettings[K]) => edit((settings) => settings.tools.approval ? ({ ...settings, tools: { ...settings.tools, approval: { ...settings.tools.approval, [key]: value } } }) : settings);
   const toolsPatch = () => {
     if (!saved || !draft) return undefined;
     return diffSettings(saved, { ...draft, channels: saved.channels }).tools;
@@ -58,6 +59,7 @@ export function ToolsPage() {
   const disabled = !draft || saving;
   const ig = draft?.tools.image_generation;
   const ws = draft?.tools.web_search;
+  const ap = draft?.tools.approval;
   const allowedPaths = draft?.tools.allowed_paths ?? [];
 
   const submit = async (event: FormEvent) => {
@@ -126,6 +128,24 @@ export function ToolsPage() {
             </div>
           </Row>
         </SettingsCard>
+        {ap && <SettingsCard icon="alert" title={t("tools.approvalTitle")} help={t("tools.approvalHelp")} meta={<span className="chip hot">{t("tools.ssrfHot")}</span>}>
+          <Row label={t("tools.approvalMode")} help={t("tools.approvalModeHelp")} htmlFor="set-approval-mode">
+            <select id="set-approval-mode" className="select" value={ap.mode} onChange={(event) => approval("mode", event.target.value as ApprovalMode)}>
+              <option value="off">{t("tools.approvalModes.off")}</option>
+              <option value="exec">{t("tools.approvalModes.exec")}</option>
+              <option value="writes">{t("tools.approvalModes.writes")}</option>
+              <option value="custom">{t("tools.approvalModes.custom")}</option>
+            </select>
+          </Row>
+          {ap.mode !== "off" && <div className="form-sub">
+            <Row label={t("tools.approvalTools")} help={t("tools.approvalToolsHelp")} htmlFor="set-approval-tools" top>
+              <TagInput id="set-approval-tools" value={whitelistLines(ap.tools ?? null)} onChange={(value) => approval("tools", value)} placeholder={t("tools.approvalToolsPlaceholder")} removeLabel={(entry) => t("tools.approvalToolRemove", { entry })} disabled={disabled} />
+            </Row>
+            <Row label={t("tools.approvalTimeout")} help={t("tools.approvalTimeoutHelp")} htmlFor="set-approval-timeout">
+              <input id="set-approval-timeout" className="input num" type="number" required min={10} max={600} step={1} value={ap.timeout_s} onChange={(event) => approval("timeout_s", event.target.valueAsNumber)} />
+            </Row>
+          </div>}
+        </SettingsCard>}
         <SettingsCard icon="compose" title={t("tools.shellTitle")} help={t("tools.shellHelp")}>
           <Row label={t("tools.execTool")} help={t("tools.execHelp")} htmlFor="set-exec"><Switch id="set-exec" label={t("tools.execTool")} checked={draft?.tools.exec ?? false} onChange={(value) => tool("exec", value)} /></Row>
           <Row label={t("tools.execSandbox")} htmlFor="set-exec-sandbox"><select id="set-exec-sandbox" className="select" value={draft?.tools.exec_sandbox ?? ""} onChange={(event) => tool("exec_sandbox", event.target.value)}>{draft && withCurrent(choices.exec_sandbox, draft.tools.exec_sandbox).map((value) => <option key={value} value={value}>{value || t("common.none")}</option>)}</select></Row>

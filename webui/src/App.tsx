@@ -9,6 +9,7 @@ import { CronPage } from "./CronPage";
 import { Icon, type IconName } from "./Icon";
 import { useT, type MessageKey, type T } from "./i18n";
 import { AppearancePage } from "./AppearancePage";
+import { ApprovalBanner } from "./ApprovalBanner";
 import { Login } from "./Login";
 import { MCPPage } from "./MCPPage";
 import { MemoryPage } from "./MemoryPage";
@@ -321,6 +322,7 @@ function ChatView({
           <div className="spacer" />
         </header>
         <MessageList transcript={transcript} conn={conn.state} onReply={setReply} />
+        <ApprovalBanner busy={transcript.waiting > 0} />
         <Composer
           canSend={conn.state === "open"}
           busy={transcript.waiting > 0}

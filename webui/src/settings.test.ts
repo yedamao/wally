@@ -10,6 +10,7 @@ const saved: Settings = {
   tools: {
     restrict_to_workspace: true,
     allowed_paths: [],
+    approval: { mode: "off", tools: [], timeout_s: 120 },
     exec: true,
     web_fetch: true,
     browser: false,
@@ -113,6 +114,24 @@ test("restrict_to_workspace and allowed_paths are patched trimmed without blank 
         { path: "~/Library/Mobile Documents/health", mode: "ro" },
         { path: "/tmp/vault", mode: "rw" },
       ],
+    },
+  });
+});
+
+test("approval settings are patched cleanly when changed", () => {
+  const draft = clone(saved);
+  draft.tools.approval!.tools = [" ", ""];
+  assert.deepEqual(diffSettings(saved, draft), {});
+  draft.tools.approval!.mode = "writes";
+  draft.tools.approval!.tools = [" mcp_* ", ""];
+  draft.tools.approval!.timeout_s = 90;
+  assert.deepEqual(diffSettings(saved, draft), {
+    tools: {
+      approval: {
+        mode: "writes",
+        tools: ["mcp_*"],
+        timeout_s: 90,
+      },
     },
   });
 });
