@@ -58,6 +58,11 @@ themes:
   `history.jsonl`, and workspace markdown files (`GET /ui/memory/search`),
   inline editor for `MEMORY.md`, `USER.md`, `SOUL.md`, and `HEARTBEAT.md`
   (`PUT /ui/memory/files/{name}`), plus archive stats and Dream git commits
+- **Background tasks (`#/tasks`):** live dashboard of autonomous background
+  subagents (`GET /ui/subagents`), with status filters, concurrency summary,
+  live step/progress auto-refresh, expandable prompt/Markdown result/error
+  details, one-click cancellation (`POST /ui/subagents/{id}/cancel`), and
+  clearing finished history (`DELETE /ui/subagents/finished`).
   (`GET /ui/memory`).
 - **Models (`#/models`):** primary model/provider and ordered fallback list
   with live or curated model suggestions (`GET /ui/providers/{name}/models`).
