@@ -57,8 +57,8 @@ wally completion powershell | Out-File -Append $PROFILE
 ## Features
 
 - **Providers & Fallbacks:** Anthropic Messages API and OpenAI-compatible chat
-  completions (OpenAI, DeepSeek, OpenRouter presets) with streaming, thinking
-  display, retry/backoff, and circuit-breaker fallback chains.
+  completions (OpenAI, DeepSeek, Gemini, OpenRouter presets) with streaming,
+  thinking display, retry/backoff, and circuit-breaker fallback chains.
 - **Persistent Memory & Recall:** SQLite sessions with FTS5 full-text search
   (English & CJK), automatic history consolidation (`memory/history.jsonl`),
   scheduled **Dream** curation into `SOUL.md` / `USER.md` / `memory/MEMORY.md`
