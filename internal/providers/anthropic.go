@@ -106,6 +106,10 @@ type anthropicBlock struct {
 	Type string `json:"type"`
 	// text
 	Text string `json:"text,omitempty"`
+	// thinking / redacted_thinking
+	Thinking  string `json:"thinking,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	Data      string `json:"data,omitempty"`
 	// tool_use
 	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name,omitempty"`
@@ -157,6 +161,12 @@ func (a *Anthropic) buildRequest(req ChatRequest) anthropicRequest {
 			continue
 		case RoleAssistant:
 			role = "assistant"
+			if raw := getProviderData(m.ProviderData, providerDataAnthropicThinking); len(raw) > 0 {
+				var thinking []anthropicBlock
+				if json.Unmarshal(raw, &thinking) == nil {
+					blocks = append(blocks, thinking...)
+				}
+			}
 			if hasText(m.Content) {
 				blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
 			}
@@ -233,16 +243,31 @@ func objectInput(args json.RawMessage) json.RawMessage {
 func (r *anthropicResponse) toChatResponse() *ChatResponse {
 	out := &ChatResponse{Usage: Usage{InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens}}
 	var text strings.Builder
+	var thinking []anthropicBlock
 	for _, b := range r.Content {
 		switch b.Type {
 		case "text":
 			text.WriteString(b.Text)
+		case "thinking":
+			// Only signed thinking blocks are valid to replay to Anthropic.
+			if b.Signature != "" {
+				thinking = append(thinking, anthropicBlock{Type: "thinking", Thinking: b.Thinking, Signature: b.Signature})
+			}
+		case "redacted_thinking":
+			if b.Data != "" {
+				thinking = append(thinking, anthropicBlock{Type: "redacted_thinking", Data: b.Data})
+			}
 		case "tool_use":
 			args := b.Input
 			if len(args) == 0 {
 				args = json.RawMessage("{}")
 			}
 			out.ToolCalls = append(out.ToolCalls, ToolCall{ID: b.ID, Name: b.Name, Arguments: args})
+		}
+	}
+	if len(thinking) > 0 {
+		if b, err := json.Marshal(thinking); err == nil {
+			setProviderData(&out.ProviderData, providerDataAnthropicThinking, b)
 		}
 	}
 	out.Content = text.String()

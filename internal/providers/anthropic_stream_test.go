@@ -275,3 +275,39 @@ func TestAnthropicStreamCancel(t *testing.T) {
 		t.Fatal("Chat did not return after cancel")
 	}
 }
+
+func TestAnthropicStreamThinkingSignatureCaptured(t *testing.T) {
+	lines := slices.Concat(
+		sseEvent("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":10}}}`),
+		sseEvent("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`),
+		sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Step 1. "}}`),
+		sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Step 2."}}`),
+		sseEvent("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-abc"}}`),
+		sseEvent("content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"redacted-xyz"}}`),
+		sseEvent("content_block_start", `{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"exec","input":{}}}`),
+		sseEvent("content_block_delta", `{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"cmd\":\"ls\"}"}}`),
+		sseEvent("message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}}`),
+		sseEvent("message_stop", `{"type":"message_stop"}`),
+	)
+	srv := newSSEServer(t, sseLines(lines...))
+	p := NewAnthropic(AnthropicConfig{BaseURL: srv.URL, Retry: noRetry})
+	var thinking []string
+	resp, err := p.Chat(context.Background(), ChatRequest{
+		Messages:   []Message{{Role: RoleUser, Content: "ls"}},
+		OnDelta:    func(string) {},
+		OnThinking: func(d string) { thinking = append(thinking, d) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(thinking, []string{"Step 1. ", "Step 2."}) {
+		t.Errorf("thinking = %q", thinking)
+	}
+	assertJSONEqual(t, resp.ProviderData[providerDataAnthropicThinking], `[
+		{"type": "thinking", "thinking": "Step 1. Step 2.", "signature": "sig-abc"},
+		{"type": "redacted_thinking", "data": "redacted-xyz"}
+	]`)
+	if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].ID != "toolu_1" {
+		t.Errorf("tool_calls = %+v", resp.ToolCalls)
+	}
+}

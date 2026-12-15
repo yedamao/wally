@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -103,10 +104,13 @@ type openAIMessage struct {
 	Role string `json:"role"`
 	// Content is a *string, so assistant tool-call messages can send
 	// null, or []openAIPart for a multimodal user message.
-	Content    any              `json:"content"`
-	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"`
-	Name       string           `json:"name,omitempty"`
+	Content          any              `json:"content"`
+	ToolCalls        []openAIToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string           `json:"tool_call_id,omitempty"`
+	Name             string           `json:"name,omitempty"`
+	ExtraContent     json.RawMessage  `json:"extra_content,omitempty"`
+	ReasoningDetails json.RawMessage  `json:"reasoning_details,omitempty"`
+	ReasoningContent string           `json:"reasoning_content,omitempty"`
 }
 
 type openAIPart struct {
@@ -141,6 +145,7 @@ type openAIToolCall struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type openAITool struct {
@@ -155,8 +160,11 @@ type openAITool struct {
 type openAIResponse struct {
 	Choices []struct {
 		Message struct {
-			Content   *string          `json:"content"`
-			ToolCalls []openAIToolCall `json:"tool_calls"`
+			Content          *string          `json:"content"`
+			ToolCalls        []openAIToolCall `json:"tool_calls"`
+			ExtraContent     json.RawMessage  `json:"extra_content"`
+			ReasoningDetails json.RawMessage  `json:"reasoning_details"`
+			ReasoningContent string           `json:"reasoning_content"`
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -166,6 +174,58 @@ type openAIResponse struct {
 	} `json:"usage"`
 }
 
+// openAIEndpointKind classifies the target OpenAI-compatible host so each
+// endpoint receives only the vendor-specific round-trip extensions it
+// understands, preventing strict servers from rejecting metadata captured
+// during an earlier turn on a different provider.
+type openAIEndpointKind int
+
+const (
+	endpointGeneric    openAIEndpointKind = iota // custom proxy, LiteLLM, local test server
+	endpointOpenAI                               // api.openai.com
+	endpointDeepSeek                             // api.deepseek.com
+	endpointOpenRouter                           // openrouter.ai
+	endpointGoogle                               // *.googleapis.com
+)
+
+func classifyOpenAIEndpoint(baseURL string) openAIEndpointKind {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return endpointGeneric
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "api.openai.com":
+		return endpointOpenAI
+	case host == "api.deepseek.com":
+		return endpointDeepSeek
+	case host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai"):
+		return endpointOpenRouter
+	case host == "generativelanguage.googleapis.com" || strings.HasSuffix(host, ".googleapis.com"):
+		return endpointGoogle
+	default:
+		return endpointGeneric
+	}
+}
+
+func (k openAIEndpointKind) allowsGoogleExtra() bool {
+	return k == endpointGoogle || k == endpointGeneric
+}
+
+func (k openAIEndpointKind) allowsOpenRouterReasoning() bool {
+	return k == endpointOpenRouter || k == endpointGeneric
+}
+
+func (k openAIEndpointKind) allowsDeepSeekReasoning() bool {
+	return k == endpointDeepSeek || k == endpointGeneric
+}
+
+// googleSkipThoughtSignature is Google's documented dummy thought_signature for
+// historical function calls (for example from another model or an older
+// session) that have no real signature when replayed to Gemini's
+// OpenAI-compatible API.
+var googleSkipThoughtSignature = json.RawMessage(`{"google":{"thought_signature":"skip_thought_signature_validator"}}`)
+
 func (o *OpenAI) buildRequest(req ChatRequest) openAIRequest {
 	out := openAIRequest{
 		Model:       cmp.Or(req.Model, o.cfg.Model),
@@ -173,10 +233,35 @@ func (o *OpenAI) buildRequest(req ChatRequest) openAIRequest {
 		Temperature: req.Temperature,
 		Messages:    make([]openAIMessage, 0, len(req.Messages)),
 	}
-	for _, m := range req.Messages {
+	endpoint := classifyOpenAIEndpoint(o.cfg.BaseURL)
+	// DeepSeek requires reasoning_content on assistant tool-call turns within
+	// the current user turn, and recommends omitting it from earlier turns.
+	lastUser := -1
+	for i, m := range req.Messages {
+		if m.Role == RoleUser {
+			lastUser = i
+		}
+	}
+	for i, m := range req.Messages {
 		msg := openAIMessage{Role: string(m.Role), ToolCallID: m.ToolCallID}
 		if m.Role == RoleTool {
 			msg.Name = m.Name
+		}
+		if m.Role == RoleAssistant {
+			if endpoint.allowsGoogleExtra() {
+				msg.ExtraContent = getProviderData(m.ProviderData, providerDataGoogleExtra)
+			}
+			if endpoint.allowsOpenRouterReasoning() {
+				msg.ReasoningDetails = getProviderData(m.ProviderData, providerDataOpenRouterReasoning)
+			}
+			if endpoint.allowsDeepSeekReasoning() && len(m.ToolCalls) > 0 && i > lastUser {
+				if raw := getProviderData(m.ProviderData, providerDataDeepSeekReasoning); len(raw) > 0 {
+					var rc string
+					if json.Unmarshal(raw, &rc) == nil {
+						msg.ReasoningContent = rc
+					}
+				}
+			}
 		}
 		switch {
 		case m.Role == RoleUser && len(m.Parts) > 0:
@@ -184,12 +269,27 @@ func (o *OpenAI) buildRequest(req ChatRequest) openAIRequest {
 		case m.Content != "" || len(m.ToolCalls) == 0:
 			msg.Content = &m.Content
 		}
+		hasToolExtra := false
 		for _, tc := range m.ToolCalls {
 			var wire openAIToolCall
 			wire.ID, wire.Type = tc.ID, "function"
 			wire.Function.Name = tc.Name
 			wire.Function.Arguments = argumentString(tc.Arguments)
+			if endpoint.allowsGoogleExtra() {
+				wire.ExtraContent = getProviderData(tc.ProviderData, providerDataGoogleExtra)
+				if len(wire.ExtraContent) > 0 {
+					hasToolExtra = true
+				}
+			}
 			msg.ToolCalls = append(msg.ToolCalls, wire)
+		}
+		// Historical tool calls from other models or older sessions lack a
+		// Gemini thought_signature. On Google's OpenAI-compatible endpoint,
+		// attach Google's documented bypass sentinel to the first call of
+		// an unsigned assistant turn so Gemini does not reject the history.
+		if endpoint == endpointGoogle && m.Role == RoleAssistant && len(msg.ToolCalls) > 0 &&
+			!hasToolExtra && len(msg.ExtraContent) == 0 {
+			msg.ToolCalls[0].ExtraContent = googleSkipThoughtSignature
 		}
 		out.Messages = append(out.Messages, msg)
 	}
@@ -229,8 +329,17 @@ func (r *openAIResponse) toChatResponse() *ChatResponse {
 	if c.Message.Content != nil {
 		out.Content = *c.Message.Content
 	}
+	setProviderData(&out.ProviderData, providerDataGoogleExtra, c.Message.ExtraContent)
+	setProviderData(&out.ProviderData, providerDataOpenRouterReasoning, c.Message.ReasoningDetails)
 	for _, tc := range c.Message.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: rawArguments(tc.Function.Arguments)})
+		call := ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: rawArguments(tc.Function.Arguments)}
+		setProviderData(&call.ProviderData, providerDataGoogleExtra, tc.ExtraContent)
+		out.ToolCalls = append(out.ToolCalls, call)
+	}
+	if len(out.ToolCalls) > 0 && c.Message.ReasoningContent != "" {
+		if b, err := json.Marshal(c.Message.ReasoningContent); err == nil {
+			setProviderData(&out.ProviderData, providerDataDeepSeekReasoning, b)
+		}
 	}
 	out.FinishReason = openAIFinishReason(c.FinishReason, len(out.ToolCalls) > 0)
 	return out

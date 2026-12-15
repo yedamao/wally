@@ -790,3 +790,51 @@ func TestRunCancellation(t *testing.T) {
 func TestNopHooksImplementsHooks(t *testing.T) {
 	var _ Hooks = NopHooks{}
 }
+
+func TestRunnerPreservesProviderData(t *testing.T) {
+	reg := registry(t, &fakeTool{name: "echo", readOnly: true})
+	tcData := map[string]json.RawMessage{
+		"google.extra_content": json.RawMessage(`{"google":{"thought_signature":"sig-call-1"}}`),
+	}
+	msgData := map[string]json.RawMessage{
+		"google.extra_content":         json.RawMessage(`{"google":{"thought_signature":"sig-msg-1"}}`),
+		"openrouter.reasoning_details": json.RawMessage(`[{"type":"reasoning.encrypted","data":"blob-1","id":"c1","index":0}]`),
+	}
+
+	p := &scripted{steps: []step{
+		func(context.Context, providers.ChatRequest) (*providers.ChatResponse, error) {
+			return &providers.ChatResponse{
+				ToolCalls:    []providers.ToolCall{{ID: "c1", Name: "echo", Arguments: json.RawMessage(`{"v":"hi"}`), ProviderData: tcData}},
+				ProviderData: msgData,
+				FinishReason: providers.FinishToolCalls,
+			}, nil
+		},
+		reply("done"),
+	}}
+
+	res, err := NewRunner(p).Run(context.Background(), RunSpec{Messages: userMsg("go"), Tools: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.reqs) != 2 {
+		t.Fatalf("requests = %d, want 2", len(p.reqs))
+	}
+	var assistant providers.Message
+	for _, m := range p.reqs[1].Messages {
+		if m.Role == providers.RoleAssistant {
+			assistant = m
+			break
+		}
+	}
+	if len(assistant.ToolCalls) != 1 || string(assistant.ToolCalls[0].ProviderData["google.extra_content"]) != string(tcData["google.extra_content"]) {
+		t.Errorf("tool_call provider_data = %+v, want %+v", assistant.ToolCalls[0].ProviderData, tcData)
+	}
+	if string(assistant.ProviderData["google.extra_content"]) != string(msgData["google.extra_content"]) ||
+		string(assistant.ProviderData["openrouter.reasoning_details"]) != string(msgData["openrouter.reasoning_details"]) {
+		t.Errorf("message provider_data = %+v, want %+v", assistant.ProviderData, msgData)
+	}
+	if newMsgs := res.NewMessages(); len(newMsgs) < 1 || len(newMsgs[0].ToolCalls) != 1 ||
+		string(newMsgs[0].ToolCalls[0].ProviderData["google.extra_content"]) != string(tcData["google.extra_content"]) {
+		t.Errorf("NewMessages[0] = %+v", newMsgs)
+	}
+}

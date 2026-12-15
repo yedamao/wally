@@ -42,6 +42,7 @@ type anthropicEvent struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
 		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
@@ -59,17 +60,26 @@ type anthropicUsage struct {
 	OutputTokens int `json:"output_tokens"`
 }
 
+type streamThinkingBlock struct {
+	index     int
+	typ       string // "thinking" or "redacted_thinking"
+	thinking  strings.Builder
+	signature strings.Builder
+	data      string
+}
+
 // anthropicStream assembles a streamed response.
 type anthropicStream struct {
 	onDelta    func(string)
 	onThinking func(string) // may be nil
 
-	content strings.Builder
-	calls   []*streamToolCall // tool_use blocks, by content block index
-	stop    string
-	usage   Usage
-	done    bool          // message_stop arrived
-	whole   *ChatResponse // set when the server did not stream
+	content  strings.Builder
+	thinking []*streamThinkingBlock // thinking / redacted_thinking blocks, by content block index
+	calls    []*streamToolCall      // tool_use blocks, by content block index
+	stop     string
+	usage    Usage
+	done     bool          // message_stop arrived
+	whole    *ChatResponse // set when the server did not stream
 }
 
 // read consumes the event stream until message_stop or EOF. Events are
@@ -142,6 +152,20 @@ func (s *anthropicStream) event(data []byte) error {
 			switch b.Type {
 			case "text":
 				s.text(b.Text)
+			case "thinking":
+				tb := &streamThinkingBlock{index: e.Index, typ: "thinking"}
+				if b.Thinking != "" {
+					tb.thinking.WriteString(b.Thinking)
+					if s.onThinking != nil {
+						s.onThinking(b.Thinking)
+					}
+				}
+				if b.Signature != "" {
+					tb.signature.WriteString(b.Signature)
+				}
+				s.thinking = append(s.thinking, tb)
+			case "redacted_thinking":
+				s.thinking = append(s.thinking, &streamThinkingBlock{index: e.Index, typ: "redacted_thinking", data: b.Data})
 			case "tool_use":
 				// The start carries an empty input; the arguments follow
 				// as input_json_delta pieces.
@@ -160,12 +184,23 @@ func (s *anthropicStream) event(data []byte) error {
 				c.arguments.WriteString(e.Delta.PartialJSON)
 			}
 		case "thinking_delta":
-			// Thinking is passed on but kept out of the reply.
-			if e.Delta.Thinking != "" && s.onThinking != nil {
-				s.onThinking(e.Delta.Thinking)
+			// Thinking is passed on (kept out of Content) and buffered so
+			// signed blocks can be replayed on subsequent tool turns.
+			if e.Delta.Thinking != "" {
+				if tb := s.thinkingBlock(e.Index); tb != nil {
+					tb.thinking.WriteString(e.Delta.Thinking)
+				}
+				if s.onThinking != nil {
+					s.onThinking(e.Delta.Thinking)
+				}
+			}
+		case "signature_delta":
+			if e.Delta.Signature != "" {
+				if tb := s.thinkingBlock(e.Index); tb != nil {
+					tb.signature.WriteString(e.Delta.Signature)
+				}
 			}
 		}
-		// signature_delta is not exposed.
 	case "message_delta":
 		if e.Delta != nil && e.Delta.StopReason != "" {
 			s.stop = e.Delta.StopReason
@@ -192,6 +227,16 @@ func (s *anthropicStream) text(t string) {
 	}
 	s.content.WriteString(t)
 	s.onDelta(t)
+}
+
+// thinkingBlock returns the thinking block at content block index i, or nil.
+func (s *anthropicStream) thinkingBlock(i int) *streamThinkingBlock {
+	for _, tb := range s.thinking {
+		if tb.index == i {
+			return tb
+		}
+	}
+	return nil
 }
 
 // toolCall returns the tool_use block at content block index i, or nil.
@@ -233,6 +278,14 @@ func (s *anthropicStream) response() *ChatResponse {
 	// Build the non-streamed shape so both paths share toChatResponse.
 	resp := anthropicResponse{StopReason: s.stop}
 	resp.Usage.InputTokens, resp.Usage.OutputTokens = s.usage.InputTokens, s.usage.OutputTokens
+	for _, tb := range s.thinking {
+		switch tb.typ {
+		case "thinking":
+			resp.Content = append(resp.Content, anthropicBlock{Type: "thinking", Thinking: tb.thinking.String(), Signature: tb.signature.String()})
+		case "redacted_thinking":
+			resp.Content = append(resp.Content, anthropicBlock{Type: "redacted_thinking", Data: tb.data})
+		}
+	}
 	if s.content.Len() > 0 {
 		resp.Content = append(resp.Content, anthropicBlock{Type: "text", Text: s.content.String()})
 	}

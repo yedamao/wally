@@ -262,3 +262,57 @@ func TestAnthropicErrorClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestAnthropicThinkingProviderDataRoundTrip(t *testing.T) {
+	var c capture
+	srv := newServer(t, &c, 200, `{
+		"content": [
+			{"type": "thinking", "thinking": "Let me check.", "signature": "sig-123"},
+			{"type": "redacted_thinking", "data": "opaque-data"},
+			{"type": "thinking", "thinking": "unsigned thinking ignored"},
+			{"type": "tool_use", "id": "toolu_1", "name": "exec", "input": {"cmd": "pwd"}}
+		],
+		"stop_reason": "tool_use",
+		"usage": {"input_tokens": 12, "output_tokens": 8}
+	}`)
+	p := NewAnthropic(AnthropicConfig{APIKey: "sk-ant", BaseURL: srv.URL, Model: "claude-x", Retry: noRetry})
+
+	resp, err := p.Chat(context.Background(), ChatRequest{
+		Messages: []Message{{Role: RoleUser, Content: "pwd"}},
+		Tools:    []ToolDef{{Name: "exec"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSONEqual(t, resp.ProviderData[providerDataAnthropicThinking], `[
+		{"type": "thinking", "thinking": "Let me check.", "signature": "sig-123"},
+		{"type": "redacted_thinking", "data": "opaque-data"}
+	]`)
+
+	// Replay with foreign provider_data present: Anthropic replays only its own thinking blocks.
+	assistantData := map[string]json.RawMessage{
+		providerDataAnthropicThinking:   resp.ProviderData[providerDataAnthropicThinking],
+		providerDataGoogleExtra:         json.RawMessage(`{"google":{"thought_signature":"ignored"}}`),
+		providerDataOpenRouterReasoning: json.RawMessage(`[{"type":"reasoning.encrypted","data":"ignored"}]`),
+	}
+	_, err = p.Chat(context.Background(), ChatRequest{
+		Messages: []Message{
+			{Role: RoleUser, Content: "pwd"},
+			{Role: RoleAssistant, ToolCalls: resp.ToolCalls, ProviderData: assistantData},
+			{Role: RoleTool, ToolCallID: "toolu_1", Name: "exec", Content: "/tmp"},
+		},
+		Tools: []ToolDef{{Name: "exec"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSONEqual(t, c.body["messages"], `[
+		{"role": "user", "content": [{"type": "text", "text": "pwd"}]},
+		{"role": "assistant", "content": [
+			{"type": "thinking", "thinking": "Let me check.", "signature": "sig-123"},
+			{"type": "redacted_thinking", "data": "opaque-data"},
+			{"type": "tool_use", "id": "toolu_1", "name": "exec", "input": {"cmd": "pwd"}}
+		]},
+		{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "/tmp"}]}
+	]`)
+}
