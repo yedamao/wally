@@ -52,7 +52,7 @@ func TestWebProvidersListRedacts(t *testing.T) {
 			t.Errorf("%s needs a restart before any change", v.Name)
 		}
 	}
-	if !slices.Equal(names, []string{"anthropic", "openai", "deepseek", "openrouter"}) {
+	if !slices.Equal(names, []string{"anthropic", "openai", "deepseek", "gemini", "openrouter"}) {
 		t.Errorf("names = %v", names)
 	}
 	// fileSecret+"-anthropic" is sk-file-secret-value-anthropic.
