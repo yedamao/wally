@@ -296,3 +296,44 @@ func TestOpenAIStreamCancel(t *testing.T) {
 		t.Fatal("Chat did not return after cancel")
 	}
 }
+
+func TestOpenAIStreamProviderData(t *testing.T) {
+	srv := newSSEServer(t, sseLines(
+		// Opening reasoning_details chunk with an id, followed by an id-less continuation chunk on the same index.
+		`data: {"choices":[{"delta":{"role":"assistant","reasoning":"Step 1. ","reasoning_details":[{"type":"reasoning.text","id":"rs_1","text":"Step 1. ","format":"google-gemini-v1","index":0}]}}]}`,
+		`data: {"choices":[{"delta":{"reasoning":"Step 2.","reasoning_details":[{"type":"reasoning.text","text":"Step 2.","format":"google-gemini-v1","index":0}]}}]}`,
+		`data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.encrypted","data":"enc-sig-1","id":"call_a","format":"google-gemini-v1","index":0}]}}]}`,
+		`data: {"choices":[{"delta":{"reasoning_content":"DeepSeek thought."}}]}`,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"exec","arguments":"{\"cmd\":"},"extra_content":{"google":{"thought_signature":"sig-a"}}}]}}]}`,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"ls\"}"}}]}}]}`,
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_b","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"x\"}"}}]}}]}`,
+		`data: {"choices":[{"delta":{"extra_content":{"google":{"thought_signature":"msg-sig"}}},"finish_reason":"tool_calls"}]}`,
+		"data: [DONE]",
+	))
+	p := NewOpenAI(OpenAIConfig{BaseURL: srv.URL, Model: "gemini-4-hydrogen", Retry: noRetry})
+	var thinking []string
+	resp, err := p.Chat(context.Background(), ChatRequest{
+		Messages:   []Message{{Role: RoleUser, Content: "run ls"}},
+		OnDelta:    func(string) {},
+		OnThinking: func(d string) { thinking = append(thinking, d) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(thinking, []string{"Step 1. ", "Step 2.", "DeepSeek thought."}) {
+		t.Errorf("thinking = %q", thinking)
+	}
+	if len(resp.ToolCalls) != 2 {
+		t.Fatalf("tool_calls = %+v", resp.ToolCalls)
+	}
+	assertJSONEqual(t, resp.ToolCalls[0].ProviderData[providerDataGoogleExtra], `{"google": {"thought_signature": "sig-a"}}`)
+	if len(resp.ToolCalls[1].ProviderData) != 0 {
+		t.Errorf("second tool call provider_data = %+v, want empty", resp.ToolCalls[1].ProviderData)
+	}
+	assertJSONEqual(t, resp.ProviderData[providerDataGoogleExtra], `{"google": {"thought_signature": "msg-sig"}}`)
+	assertJSONEqual(t, resp.ProviderData[providerDataDeepSeekReasoning], `"DeepSeek thought."`)
+	assertJSONEqual(t, resp.ProviderData[providerDataOpenRouterReasoning], `[
+		{"type": "reasoning.text", "id": "rs_1", "text": "Step 1. Step 2.", "format": "google-gemini-v1", "index": 0},
+		{"type": "reasoning.encrypted", "data": "enc-sig-1", "id": "call_a", "format": "google-gemini-v1", "index": 0}
+	]`)
+}

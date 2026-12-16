@@ -5,6 +5,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 )
@@ -63,6 +64,13 @@ type Message struct {
 	// Parts, when set, replaces Content on the wire with multimodal
 	// parts (see ExpandMedia). It is never persisted.
 	Parts []Part `json:"-"`
+	// ProviderData holds opaque, dialect-scoped round-trip metadata
+	// produced by a provider on an assistant message (for example Gemini
+	// thought signatures, OpenRouter reasoning_details, DeepSeek
+	// reasoning_content, or Anthropic thinking blocks). Each provider
+	// reads only the namespace(s) it understands and ignores the rest, so
+	// sessions stay portable across providers and fallbacks.
+	ProviderData map[string]json.RawMessage `json:"provider_data,omitempty"`
 }
 
 // ToolCall is a tool invocation requested by the model.
@@ -73,6 +81,10 @@ type ToolCall struct {
 	// that are not valid JSON as a JSON string holding the raw text, so the
 	// field always marshals.
 	Arguments json.RawMessage `json:"arguments"`
+	// ProviderData holds opaque, dialect-scoped round-trip metadata
+	// attached to one tool call (such as Google Gemini's extra_content
+	// thought_signature on OpenAI-compatible endpoints).
+	ProviderData map[string]json.RawMessage `json:"provider_data,omitempty"`
 }
 
 // ToolDef describes a tool offered to the model.
@@ -112,6 +124,9 @@ type ChatRequest struct {
 type ChatResponse struct {
 	Content   string
 	ToolCalls []ToolCall
+	// ProviderData carries opaque, dialect-scoped metadata from the
+	// assistant message so the runner can persist and echo it back.
+	ProviderData map[string]json.RawMessage
 	// FinishReason is one of FinishStop, FinishToolCalls, FinishLength or
 	// FinishError.
 	FinishReason string
@@ -137,6 +152,42 @@ type Provider interface {
 	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
 	// Name identifies the provider in logs and errors.
 	Name() string
+}
+
+// Dialect-scoped keys inside Message.ProviderData and ToolCall.ProviderData.
+const (
+	providerDataGoogleExtra         = "google.extra_content"
+	providerDataOpenRouterReasoning = "openrouter.reasoning_details"
+	providerDataDeepSeekReasoning   = "deepseek.reasoning_content"
+	providerDataAnthropicThinking   = "anthropic.thinking"
+)
+
+// cleanRawJSON returns a trimmed copy of raw, or nil when raw is empty, null,
+// or an empty JSON object/array.
+func cleanRawJSON(raw json.RawMessage) json.RawMessage {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) || bytes.Equal(b, []byte("{}")) || bytes.Equal(b, []byte("[]")) {
+		return nil
+	}
+	return append(json.RawMessage(nil), b...)
+}
+
+func setProviderData(dst *map[string]json.RawMessage, key string, raw json.RawMessage) {
+	raw = cleanRawJSON(raw)
+	if len(raw) == 0 {
+		return
+	}
+	if *dst == nil {
+		*dst = map[string]json.RawMessage{}
+	}
+	(*dst)[key] = raw
+}
+
+func getProviderData(src map[string]json.RawMessage, key string) json.RawMessage {
+	if len(src) == 0 {
+		return nil
+	}
+	return cleanRawJSON(src[key])
 }
 
 // rawArguments converts a tool-call argument string from the wire into a

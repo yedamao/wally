@@ -38,11 +38,16 @@ type openAIChunk struct {
 			// ReasoningContent is the thinking some compatible servers
 			// (DeepSeek, for one) stream ahead of the content.
 			ReasoningContent string `json:"reasoning_content"`
+			// Reasoning is the thinking text streamed by gateways like OpenRouter.
+			Reasoning        string           `json:"reasoning"`
+			ExtraContent     json.RawMessage  `json:"extra_content"`
+			ReasoningDetails []map[string]any `json:"reasoning_details"`
 			ToolCalls        []struct {
 				// Index is missing on some compatible servers.
-				Index    *int   `json:"index"`
-				ID       string `json:"id"`
-				Function struct {
+				Index        *int            `json:"index"`
+				ID           string          `json:"id"`
+				ExtraContent json.RawMessage `json:"extra_content"`
+				Function     struct {
 					Name      string `json:"name"`
 					Arguments string `json:"arguments"`
 				} `json:"function"`
@@ -63,9 +68,10 @@ type openAIChunk struct {
 
 // streamToolCall is a tool call being assembled from chunks.
 type streamToolCall struct {
-	index     int
-	id, name  string
-	arguments strings.Builder
+	index        int
+	id, name     string
+	arguments    strings.Builder
+	extraContent json.RawMessage
 }
 
 // openAIStream assembles a streamed response.
@@ -74,12 +80,15 @@ type openAIStream struct {
 	onDelta    func(string)
 	onThinking func(string) // may be nil
 
-	content strings.Builder
-	calls   []*streamToolCall
-	finish  string
-	usage   Usage
-	choices bool          // a chunk with a choice arrived
-	whole   *ChatResponse // set when the server did not stream
+	content          strings.Builder
+	reasoningContent strings.Builder
+	calls            []*streamToolCall
+	extraContent     json.RawMessage
+	reasoningDetails []map[string]any
+	finish           string
+	usage            Usage
+	choices          bool          // a chunk with a choice arrived
+	whole            *ChatResponse // set when the server did not stream
 }
 
 // read consumes the event stream until [DONE] or EOF. It is lenient about
@@ -178,8 +187,19 @@ func (s *openAIStream) event(data []byte) error {
 	s.choices = true
 	ch := c.Choices[0]
 	// Reasoning is passed on but kept out of the reply.
-	if d := ch.Delta.ReasoningContent; d != "" && s.onThinking != nil {
+	if d := ch.Delta.ReasoningContent; d != "" {
+		s.reasoningContent.WriteString(d)
+		if s.onThinking != nil {
+			s.onThinking(d)
+		}
+	} else if d := ch.Delta.Reasoning; d != "" && s.onThinking != nil {
 		s.onThinking(d)
+	}
+	if ec := cleanRawJSON(ch.Delta.ExtraContent); len(ec) > 0 {
+		s.extraContent = ec
+	}
+	for _, rd := range ch.Delta.ReasoningDetails {
+		s.mergeReasoningDetail(rd)
 	}
 	if d := ch.Delta.Content; d != "" {
 		s.content.WriteString(d)
@@ -195,6 +215,9 @@ func (s *openAIStream) event(data []byte) error {
 			call.name = tc.Function.Name
 		}
 		call.arguments.WriteString(tc.Function.Arguments)
+		if ec := cleanRawJSON(tc.ExtraContent); len(ec) > 0 {
+			call.extraContent = ec
+		}
 	}
 	if ch.FinishReason != nil && *ch.FinishReason != "" {
 		s.finish = *ch.FinishReason
@@ -222,13 +245,97 @@ func (s *openAIStream) toolCall(index *int, id string) *streamToolCall {
 	return c
 }
 
+// mergeReasoningDetail merges one OpenRouter reasoning_details delta into
+// s.reasoningDetails, concatenating text/summary fragments for matching
+// blocks (including id-less continuation chunks matched by type + index)
+// while keeping distinct encrypted reasoning payloads intact.
+func (s *openAIStream) mergeReasoningDetail(in map[string]any) {
+	if len(in) == 0 {
+		return
+	}
+	inType, _ := in["type"].(string)
+	inID, _ := in["id"].(string)
+	inIdx, hasInIdx := in["index"]
+
+	for _, cur := range s.reasoningDetails {
+		curType, _ := cur["type"].(string)
+		if curType != inType {
+			continue
+		}
+		curID, _ := cur["id"].(string)
+		curIdx, hasCurIdx := cur["index"]
+		// Match by id when both carry one; otherwise match by index (covering
+		// continuation deltas that omit id after the opening chunk).
+		switch {
+		case curID != "" && inID != "":
+			if curID != inID {
+				continue
+			}
+		case hasCurIdx && hasInIdx:
+			if curIdx != inIdx {
+				continue
+			}
+		default:
+			if curID != inID || hasCurIdx != hasInIdx {
+				continue
+			}
+		}
+		// Never overwrite a distinct unkeyed encrypted payload.
+		if inType == "reasoning.encrypted" && inID == "" {
+			curData, _ := cur["data"].(string)
+			inData, _ := in["data"].(string)
+			if curData != "" && inData != "" && curData != inData {
+				continue
+			}
+		}
+		for k, v := range in {
+			if v == nil {
+				continue
+			}
+			switch k {
+			case "text", "summary":
+				if str, ok := v.(string); ok {
+					prev, _ := cur[k].(string)
+					cur[k] = prev + str
+					continue
+				}
+			}
+			if str, ok := v.(string); ok && str == "" {
+				if _, exists := cur[k]; exists {
+					continue
+				}
+			}
+			cur[k] = v
+		}
+		return
+	}
+	cp := make(map[string]any, len(in))
+	for k, v := range in {
+		cp[k] = v
+	}
+	s.reasoningDetails = append(s.reasoningDetails, cp)
+}
+
 func (s *openAIStream) response() *ChatResponse {
 	if s.whole != nil {
 		return s.whole
 	}
 	out := &ChatResponse{Content: s.content.String(), Usage: s.usage}
+	setProviderData(&out.ProviderData, providerDataGoogleExtra, s.extraContent)
+	if len(s.reasoningDetails) > 0 {
+		if b, err := json.Marshal(s.reasoningDetails); err == nil {
+			setProviderData(&out.ProviderData, providerDataOpenRouterReasoning, b)
+		}
+	}
 	for _, c := range s.calls {
-		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: c.id, Name: c.name, Arguments: rawArguments(c.arguments.String())})
+		call := ToolCall{ID: c.id, Name: c.name, Arguments: rawArguments(c.arguments.String())}
+		setProviderData(&call.ProviderData, providerDataGoogleExtra, c.extraContent)
+		out.ToolCalls = append(out.ToolCalls, call)
+	}
+	if len(out.ToolCalls) > 0 && s.reasoningContent.Len() > 0 {
+		if b, err := json.Marshal(s.reasoningContent.String()); err == nil {
+			setProviderData(&out.ProviderData, providerDataDeepSeekReasoning, b)
+		}
 	}
 	out.FinishReason = openAIFinishReason(s.finish, len(out.ToolCalls) > 0)
 	return out

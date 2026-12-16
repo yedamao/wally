@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -184,14 +185,14 @@ func (r *run) loop(ctx context.Context) (*RunResult, error) {
 			// never execute them, but answer each one so the history stays
 			// valid and the model learns to retry with smaller output.
 			if len(calls) > 0 {
-				r.appendAssistant(resp.Content, calls)
+				r.appendAssistant(resp.Content, calls, resp.ProviderData)
 				for _, c := range calls {
 					res := tools.Result{Content: truncatedToolResult, IsError: true}
 					r.hooks.OnToolEnd(ctx, c.call, res)
 					r.appendToolResult(c.call, res)
 				}
 			} else {
-				r.appendAssistant(resp.Content, nil)
+				r.appendAssistant(resp.Content, nil, resp.ProviderData)
 				lengthParts = append(lengthParts, resp.Content)
 			}
 			if lengthRecoveries >= maxLengthRecoveries {
@@ -200,7 +201,7 @@ func (r *run) loop(ctx context.Context) (*RunResult, error) {
 					final = truncatedFinalMessage
 				}
 				if len(calls) > 0 {
-					r.appendAssistant(final, nil)
+					r.appendAssistant(final, nil, nil)
 				}
 				return r.finish(final, StopTruncated), nil
 			}
@@ -212,7 +213,7 @@ func (r *run) loop(ctx context.Context) (*RunResult, error) {
 		}
 
 		if len(calls) > 0 {
-			r.appendAssistant(resp.Content, calls)
+			r.appendAssistant(resp.Content, calls, resp.ProviderData)
 			results := r.executeTools(ctx, calls)
 			for i, c := range calls {
 				r.appendToolResult(c.call, results[i])
@@ -226,11 +227,11 @@ func (r *run) loop(ctx context.Context) (*RunResult, error) {
 				emptyRetries++
 				continue
 			}
-			r.appendAssistant(emptyFinalMessage, nil)
+			r.appendAssistant(emptyFinalMessage, nil, nil)
 			return r.finish(emptyFinalMessage, StopEmpty), nil
 		}
 
-		r.appendAssistant(resp.Content, nil)
+		r.appendAssistant(resp.Content, nil, resp.ProviderData)
 		final := resp.Content
 		if len(lengthParts) > 0 {
 			final = strings.TrimSpace(strings.Join(lengthParts, "") + resp.Content)
@@ -252,14 +253,16 @@ func (r *run) forceFinal(ctx context.Context) (*RunResult, error) {
 	msgs := append(slices.Clip(r.res.Messages), providers.Message{Role: providers.RoleUser, Content: budgetExhaustedPrompt})
 	final := fmt.Sprintf(maxIterationsMessage, r.maxIter)
 	resp, err := r.chat(ctx, msgs, r.defs, providers.ToolChoiceNone)
+	var providerData map[string]json.RawMessage
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return r.fail(ctx, err)
 	case err == nil && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) != "":
 		final = resp.Content
+		providerData = resp.ProviderData
 		r.hooks.OnContent(ctx, final)
 	}
-	r.appendAssistant(final, nil)
+	r.appendAssistant(final, nil, providerData)
 	return r.finish(final, StopMaxIterations), nil
 }
 
@@ -337,11 +340,15 @@ func (r *run) finish(final, reason string) *RunResult {
 	return r.res
 }
 
-func (r *run) appendAssistant(content string, calls []preparedCall) {
+func (r *run) appendAssistant(content string, calls []preparedCall, providerData map[string]json.RawMessage) {
 	if content == "" && len(calls) == 0 {
 		return
 	}
-	m := providers.Message{Role: providers.RoleAssistant, Content: content}
+	m := providers.Message{
+		Role:         providers.RoleAssistant,
+		Content:      content,
+		ProviderData: maps.Clone(providerData),
+	}
 	for _, c := range calls {
 		m.ToolCalls = append(m.ToolCalls, c.call)
 	}
