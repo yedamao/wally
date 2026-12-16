@@ -32,6 +32,7 @@ Legacy `NANOBOT_GO_*` environment variables and a pre-existing
     "anthropic":  {"apiKey": "sk-ant-...", "apiBase": ""},
     "openai":     {"apiKey": "", "apiBase": ""},
     "deepseek":   {"apiKey": "", "apiBase": ""},
+    "gemini":     {"apiKey": "", "apiBase": ""},
     "openrouter": {"apiKey": "", "apiBase": ""}
   },
   "tools": {
@@ -62,7 +63,7 @@ API keys and settings can come from the environment, which overrides the config 
 
 ```sh
 export WALLY_ANTHROPIC_API_KEY=sk-ant-...
-# also WALLY_{OPENAI,DEEPSEEK,OPENROUTER}_API_KEY, WALLY_<P>_API_BASE,
+# also WALLY_{OPENAI,DEEPSEEK,GEMINI,OPENROUTER}_API_KEY, WALLY_<P>_API_BASE,
 # WALLY_MODEL, WALLY_PROVIDER, WALLY_WORKSPACE, WALLY_CONFIG,
 # WALLY_API_KEY (the bearer token of the OpenAI-compatible API),
 # WALLY_TELEGRAM_TOKEN (the Telegram bot token),
@@ -76,7 +77,7 @@ never picks up credentials meant for other tools.
 
 With `"provider": "auto"`, the provider is chosen from the model name:
 1. A `<provider>/` prefix (`deepseek/deepseek-chat`),
-2. A known model family (`claude*` → `anthropic`, `gpt-*`/`o1`/`o3`/`o4` → `openai`, `deepseek*` → `deepseek`),
+2. A known model family (`claude*` → `anthropic`, `gpt-*`/`o1`/`o3`/`o4` → `openai`, `deepseek*` → `deepseek`, `gemini*` → `gemini`),
 3. A gateway (`openrouter`),
 
 each only if it has an API key configured. `apiBase` points any preset at a

@@ -121,6 +121,25 @@ func TestWebModelsFallBackToCurated(t *testing.T) {
 	if err != nil || m.Status != websocket.CatalogNotConfigured || m.CatalogKind != websocket.CatalogCurated || len(m.Models) == 0 {
 		t.Errorf("deepseek = %+v, %v", m, err)
 	}
+	gm, err := s.ProviderModels(context.Background(), "gemini")
+	if err != nil || gm.Status != websocket.CatalogNotConfigured || gm.CatalogKind != websocket.CatalogCurated || len(gm.Models) == 0 {
+		t.Errorf("gemini = %+v, %v", gm, err)
+	}
+
+	// gemini with an env key fetches from Google's OpenAI-compatible models endpoint.
+	const geminiKey = "sk-env-fixture-gemini-key"
+	var geminiURL, geminiAuth string
+	s = testModels(t, path, map[string]string{"WALLY_GEMINI_API_KEY": geminiKey}, func(r *http.Request) (*http.Response, error) {
+		geminiURL, geminiAuth = r.URL.String(), r.Header.Get("Authorization")
+		return jsonResponse(http.StatusOK, `{"data":[{"id":"models/gemini-4-neon"}]}`), nil
+	})
+	gm, err = s.ProviderModels(context.Background(), "gemini")
+	if err != nil || gm.CatalogKind != websocket.CatalogFetched || gm.Status != websocket.CatalogAvailable ||
+		geminiURL != "https://generativelanguage.googleapis.com/v1beta/openai/models" ||
+		geminiAuth != "Bearer "+geminiKey || strings.Join(modelIDs(gm), ",") != "models/gemini-4-neon" {
+		t.Errorf("gemini fetch = %+v, %v (url=%q)", gm, err, geminiURL)
+	}
+	assertNoKey(t, gm, geminiKey, fileSecret)
 
 	// A failing fetch: the curated list with the status, never the key.
 	const envKey = "sk-env-fixture-deepseek-key"

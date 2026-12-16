@@ -34,6 +34,16 @@ func TestResolve(t *testing.T) {
 			model: "Claude-Opus", wantProvider: "anthropic", wantModel: "Claude-Opus"},
 		{name: "auto openai keyword", keys: map[string]string{"anthropic": "k", "openai": "k"}, provider: "",
 			model: "gpt-4o", wantProvider: "openai", wantModel: "gpt-4o"},
+		{name: "explicit gemini", keys: map[string]string{"gemini": "k"}, provider: "gemini",
+			model: "models/gemini-4-neon", wantProvider: "gemini", wantModel: "models/gemini-4-neon"},
+		{name: "explicit gemini strips own prefix", keys: map[string]string{"gemini": "k"}, provider: "gemini",
+			model: "gemini/gemini-4-neon", wantProvider: "gemini", wantModel: "gemini-4-neon"},
+		{name: "auto gemini by prefix", keys: map[string]string{"gemini": "k", "openrouter": "k"}, provider: "auto",
+			model: "gemini/gemini-4-neon", wantProvider: "gemini", wantModel: "gemini-4-neon"},
+		{name: "auto gemini by keyword", keys: map[string]string{"gemini": "k", "openrouter": "k"}, provider: "auto",
+			model: "gemini-4-neon", wantProvider: "gemini", wantModel: "gemini-4-neon"},
+		{name: "auto gemini models prefix", keys: map[string]string{"gemini": "k", "openrouter": "k"}, provider: "auto",
+			model: "models/gemini-4-neon", wantProvider: "gemini", wantModel: "gemini-4-neon"},
 		{name: "auto gateway keeps namespace", keys: map[string]string{"openrouter": "k"}, provider: "auto",
 			model: "anthropic/claude-x", wantProvider: "openrouter", wantModel: "anthropic/claude-x"},
 		{name: "auto gateway strips own prefix", keys: map[string]string{"openrouter": "k"}, provider: "auto",
@@ -79,6 +89,19 @@ func TestResolveAPIBase(t *testing.T) {
 	got, _ = cfg.Resolve("deepseek", "deepseek-chat")
 	if got.APIBase != "http://proxy" {
 		t.Errorf("configured APIBase = %q", got.APIBase)
+	}
+	cfg.Providers.Gemini.APIKey = "gk"
+	got, err = cfg.Resolve("gemini", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIBase != "https://generativelanguage.googleapis.com/v1beta/openai" {
+		t.Errorf("default gemini APIBase = %q", got.APIBase)
+	}
+	cfg.Providers.Gemini.APIBase = "http://gemini-proxy"
+	got, _ = cfg.Resolve("gemini", "gemini-4-neon")
+	if got.APIBase != "http://gemini-proxy" {
+		t.Errorf("configured gemini APIBase = %q", got.APIBase)
 	}
 }
 

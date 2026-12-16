@@ -36,6 +36,7 @@ func Presets() []Preset {
 		{Name: "anthropic", Kind: KindAnthropic, ModelPrefixes: []string{"claude"}},
 		{Name: "openai", Kind: KindOpenAI, ModelPrefixes: []string{"gpt-", "chatgpt", "o1", "o3", "o4"}},
 		{Name: "deepseek", Kind: KindOpenAI, DefaultAPIBase: "https://api.deepseek.com", ModelPrefixes: []string{"deepseek"}},
+		{Name: "gemini", Kind: KindOpenAI, DefaultAPIBase: "https://generativelanguage.googleapis.com/v1beta/openai", ModelPrefixes: []string{"gemini"}},
 		{Name: "openrouter", Kind: KindOpenAI, DefaultAPIBase: "https://openrouter.ai/api/v1", Gateway: true},
 	}
 }

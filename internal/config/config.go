@@ -198,6 +198,7 @@ type ProvidersConfig struct {
 	Anthropic  ProviderConfig `json:"anthropic"`
 	OpenAI     ProviderConfig `json:"openai"`
 	DeepSeek   ProviderConfig `json:"deepseek"`
+	Gemini     ProviderConfig `json:"gemini"`
 	OpenRouter ProviderConfig `json:"openrouter"`
 }
 
@@ -210,6 +211,8 @@ func (p *ProvidersConfig) Get(name string) *ProviderConfig {
 		return &p.OpenAI
 	case "deepseek":
 		return &p.DeepSeek
+	case "gemini":
+		return &p.Gemini
 	case "openrouter":
 		return &p.OpenRouter
 	}

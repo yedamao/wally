@@ -43,6 +43,7 @@ var curatedModels = map[string][]string{
 		"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
 	},
 	"deepseek": {"deepseek-flash", "deepseek-v4-pro"},
+	"gemini":   {"gemini-4-argon", "gemini-4-neon", "gemini-3.8-flash"},
 	"openrouter": {
 		"anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5",
 		"openai/gpt-6-astra", "openai/gpt-6.1-sol", "openai/gpt-6-luna",
