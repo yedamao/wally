@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent, type RefObject } from "react";
 import { deleteChat, listChats, renameChat, type ChatEntry } from "./api";
 import { avatarColor, avatarLetter } from "./avatar";
 import { Icon } from "./Icon";
@@ -58,6 +58,7 @@ interface Props {
   chats: ChatEntry[];
   active: string | null;
   replyRunning: boolean; // the current chat's reply is still running
+  searchRef?: RefObject<HTMLInputElement | null>;
   onSelect: (id: string | null) => void;
   onNew: () => void;
   onChanged: () => void; // refetch the list
@@ -67,10 +68,15 @@ interface Props {
 // ChatList is the sidebar's list. A chat with nothing stored yet is shown
 // as "New chat" on top; only stored chats can be renamed or deleted. The
 // search box filters by title and preview.
-export function ChatList({ chats, active, replyRunning, onSelect, onNew, onChanged, onDeleted }: Props) {
+export function ChatList({ chats, active, replyRunning, searchRef, onSelect, onNew, onChanged, onDeleted }: Props) {
   const t = useT();
   const { locale } = useLocale();
   const [query, setQuery] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const all: ChatEntry[] = chats.some((c) => c.chat_id === active)
     ? chats
     : [{ chat_id: active ?? "", title: t("chats.newChat") }, ...chats];
@@ -82,33 +88,54 @@ export function ChatList({ chats, active, replyRunning, onSelect, onNew, onChang
   // turn's save.
   const busy = (id: string) => {
     if (id !== active || !replyRunning) return false;
-    alert(t("chats.busy"));
+    setError(t("chats.busy"));
     return true;
   };
 
-  const rename = async (c: ChatEntry) => {
+  const startRename = (c: ChatEntry) => {
     if (busy(c.chat_id)) return;
-    const title = prompt(t("chats.renamePrompt"), c.title ?? "");
-    if (title === null) return;
-    try {
-      await renameChat(c.chat_id, title);
-    } catch (err) {
-      alert(t("chats.renameFailed", { message: (err as Error).message }));
-      return;
-    }
-    onChanged();
+    setError("");
+    setConfirmDeleteId(null);
+    setEditingId(c.chat_id);
+    setEditTitle(c.title ?? "");
   };
 
-  const remove = async (c: ChatEntry) => {
+  const submitRename = async (ev: FormEvent, c: ChatEntry) => {
+    ev.preventDefault();
+    if (saving || busy(c.chat_id)) return;
+    setSaving(true);
+    setError("");
+    try {
+      await renameChat(c.chat_id, editTitle);
+      setEditingId(null);
+      onChanged();
+    } catch (err) {
+      setError(t("chats.renameFailed", { message: (err as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startDelete = (c: ChatEntry) => {
     if (busy(c.chat_id)) return;
-    if (!confirm(t("chats.deleteConfirm", { title: c.title || c.preview || t("chats.untitled") }))) return;
+    setError("");
+    setEditingId(null);
+    setConfirmDeleteId(c.chat_id);
+  };
+
+  const confirmRemove = async (c: ChatEntry) => {
+    if (saving || busy(c.chat_id)) return;
+    setSaving(true);
+    setError("");
     try {
       await deleteChat(c.chat_id);
+      setConfirmDeleteId(null);
+      onDeleted(c.chat_id);
     } catch (err) {
-      alert(t("chats.deleteFailed", { message: (err as Error).message }));
-      return;
+      setError(t("chats.deleteFailed", { message: (err as Error).message }));
+    } finally {
+      setSaving(false);
     }
-    onDeleted(c.chat_id);
   };
 
   let lastGroup: Group | null = null;
@@ -121,6 +148,7 @@ export function ChatList({ chats, active, replyRunning, onSelect, onNew, onChang
       <label className="search">
         <Icon name="search" />
         <input
+          ref={searchRef}
           type="search"
           placeholder={t("chats.search")}
           aria-label={t("chats.search")}
@@ -128,47 +156,129 @@ export function ChatList({ chats, active, replyRunning, onSelect, onNew, onChang
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
+      {error && (
+        <div className="chat-list-error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t("chats.dismissError")}
+            onClick={() => setError("")}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
+      )}
       <ul id="chats" className="chat-list">
         {rows.length === 0 && <li className="list-empty">{t("chats.noMatch")}</li>}
         {rows.map((c) => {
           const group = groupOf(c.updated_at);
           const label = group !== lastGroup ? <li className="list-label">{t(groupLabels[group])}</li> : null;
           lastGroup = group;
+          const isEditing = editingId === c.chat_id;
+          const isConfirming = confirmDeleteId === c.chat_id;
           return (
             <Fragment key={c.chat_id}>
               {label}
-              <li className="chat-row">
-                <button
-                  type="button"
-                  className={"chat-item" + (c.chat_id === active ? " active" : "")}
-                  aria-current={c.chat_id === active ? "true" : undefined}
-                  title={c.preview ?? ""}
-                  onClick={() => onSelect(c.chat_id || null)}
-                >
-                  {c.updated_at ? (
-                    <span className="avatar" aria-hidden="true" style={{ background: avatarColor(c.chat_id) }}>
-                      {avatarLetter(c.title || c.preview)}
-                    </span>
-                  ) : (
-                    <span className="avatar avatar-new" aria-hidden="true">
-                      <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
-                    </span>
-                  )}
-                  <span className="meta">
-                    <span className="title">{c.title || c.preview || t("chats.untitled")}</span>
-                    {c.preview && <span className="sub">{c.preview}</span>}
-                  </span>
-                  {c.updated_at && <span className="when">{when(c.updated_at, locale)}</span>}
-                </button>
-                {c.updated_at && (
-                  <span className="chat-actions">
-                    <button type="button" className="icon-btn" title={t("chats.rename")} aria-label={t("chats.rename")} onClick={() => rename(c)}>
-                      <Icon name="pencil" />
+              <li className={"chat-row" + (isConfirming ? " confirming" : "")}>
+                {isEditing ? (
+                  <form className="chat-rename-form" onSubmit={(ev) => void submitRename(ev, c)}>
+                    <input
+                      className="input"
+                      type="text"
+                      autoFocus
+                      disabled={saving}
+                      placeholder={t("chats.renamePlaceholder")}
+                      aria-label={t("chats.rename")}
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditingId(null);
+                        }
+                      }}
+                    />
+                    <button type="submit" className="icon-btn" disabled={saving} title={t("common.save")} aria-label={t("common.save")}>
+                      <Icon name="check" />
                     </button>
-                    <button type="button" className="icon-btn" title={t("chats.delete")} aria-label={t("chats.delete")} onClick={() => remove(c)}>
-                      <Icon name="trash" />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={saving}
+                      title={t("common.cancel")}
+                      aria-label={t("common.cancel")}
+                      onClick={() => setEditingId(null)}
+                    >
+                      <Icon name="x" />
                     </button>
-                  </span>
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={"chat-item" + (c.chat_id === active ? " active" : "")}
+                      aria-current={c.chat_id === active ? "true" : undefined}
+                      title={c.preview ?? ""}
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        onSelect(c.chat_id || null);
+                      }}
+                    >
+                      {c.updated_at ? (
+                        <span className="avatar" aria-hidden="true" style={{ background: avatarColor(c.chat_id) }}>
+                          {avatarLetter(c.title || c.preview)}
+                        </span>
+                      ) : (
+                        <span className="avatar avatar-new" aria-hidden="true">
+                          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
+                        </span>
+                      )}
+                      <span className="meta">
+                        <span className="title">{c.title || c.preview || t("chats.untitled")}</span>
+                        {c.preview && <span className="sub">{c.preview}</span>}
+                      </span>
+                      {c.updated_at && <span className="when">{when(c.updated_at, locale)}</span>}
+                    </button>
+                    {c.updated_at && (
+                      <span className={"chat-actions" + (isConfirming ? " visible" : "")}>
+                        {isConfirming ? (
+                          <>
+                            <span className="chat-confirm-label">{t("chats.confirmDelete")}</span>
+                            <button
+                              type="button"
+                              className="icon-btn danger"
+                              disabled={saving}
+                              title={t("chats.delete")}
+                              aria-label={t("chats.delete")}
+                              onClick={() => void confirmRemove(c)}
+                            >
+                              <Icon name="check" />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              disabled={saving}
+                              title={t("common.cancel")}
+                              aria-label={t("common.cancel")}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              <Icon name="x" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className="icon-btn" title={t("chats.rename")} aria-label={t("chats.rename")} onClick={() => startRename(c)}>
+                              <Icon name="pencil" />
+                            </button>
+                            <button type="button" className="icon-btn" title={t("chats.delete")} aria-label={t("chats.delete")} onClick={() => startDelete(c)}>
+                              <Icon name="trash" />
+                            </button>
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </>
                 )}
               </li>
             </Fragment>

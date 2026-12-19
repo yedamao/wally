@@ -86,6 +86,14 @@ export const zhCN: Messages = {
     send: "发送",
     replyingTo: "回复",
     cancelReply: "取消回复",
+    dropFiles: "松开即可添加附件",
+    commandsLabel: "快捷命令",
+    commands: {
+      new: "开启新会话（清空当前历史）",
+      compact: "将当前对话压缩归档到记忆",
+      stop: "停止正在生成的回复",
+      help: "查看可用命令",
+    },
   },
   common: {
     refresh: "刷新",
@@ -135,8 +143,11 @@ export const zhCN: Messages = {
     renameFailed: "无法重命名对话：{message}",
     delete: "删除此对话",
     deleteConfirm: "删除此对话？\n\n{title}",
+    confirmDelete: "确认删除？",
     deleteFailed: "无法删除对话：{message}",
     busy: "请先等待回复完成，或停止回复。",
+    dismissError: "关闭提示",
+    renamePlaceholder: "对话标题（留空则使用首条消息）",
   },
   messages: {
     bot: "Wally",
@@ -156,6 +167,7 @@ export const zhCN: Messages = {
     closePreview: "关闭图片预览",
     previousImage: "上一张图片",
     nextImage: "下一张图片",
+    jumpToBottom: "回到底部",
   },
   status: {
     blurb: "运行状态和入站聊天平台。工具控制项现位于“工具 → 内置”。",
@@ -298,10 +310,10 @@ export const zhCN: Messages = {
     confirm: "重启网关？\n\n网关会停止并重新启动，此页面可能短暂断开连接。",
     busy: "正在重启网关…",
     failed: "未重启：{message}",
-    timeout: "网关尚未恢复；请检查 'nanobot gateway status' 和 'nanobot gateway logs'。",
+    timeout: "网关尚未恢复；请检查 'wally gateway status' 和 'wally gateway logs'。",
   },
   channels: {
-    blurb: "nanobot 在哪些平台上收发消息、各平台的配置，以及等待配对的用户。",
+    blurb: "Wally 在哪些平台上收发消息、各平台的配置，以及等待配对的用户。",
     heading: "聊天平台",
     loadError: "无法加载（{error}）。",
     configured: "已配置",

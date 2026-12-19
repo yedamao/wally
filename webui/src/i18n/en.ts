@@ -84,6 +84,14 @@ export const en = {
     send: "Send",
     replyingTo: "Replying to",
     cancelReply: "Cancel reply",
+    dropFiles: "Drop files to attach",
+    commandsLabel: "Slash commands",
+    commands: {
+      new: "Start a fresh conversation",
+      compact: "Summarize conversation into memory",
+      stop: "Stop the reply in progress",
+      help: "Show available commands",
+    },
   },
   common: {
     refresh: "Refresh",
@@ -133,8 +141,11 @@ export const en = {
     renameFailed: "Cannot rename the chat: {message}",
     delete: "Delete this chat",
     deleteConfirm: "Delete this chat?\n\n{title}",
+    confirmDelete: "Delete?",
     deleteFailed: "Cannot delete the chat: {message}",
     busy: "Wait for the reply to finish, or stop it, first.",
+    dismissError: "Dismiss error",
+    renamePlaceholder: "Chat title (empty = first message)",
   },
   messages: {
     bot: "Wally",
@@ -154,6 +165,7 @@ export const en = {
     closePreview: "Close image preview",
     previousImage: "Previous image",
     nextImage: "Next image",
+    jumpToBottom: "Jump to latest",
   },
   status: {
     blurb: "Runtime health and inbound channels. Tool controls are under Tools → Built-in.",
@@ -296,10 +308,10 @@ export const en = {
     confirm: "Restart the gateway?\n\nIt stops and starts again; this page may briefly disconnect.",
     busy: "Restarting the gateway…",
     failed: "Not restarted: {message}",
-    timeout: "The gateway has not come back yet; check 'nanobot gateway status' and 'nanobot gateway logs'.",
+    timeout: "The gateway has not come back yet; check 'wally gateway status' and 'wally gateway logs'.",
   },
   channels: {
-    blurb: "Where nanobot listens, how each channel is configured, and who is waiting to pair.",
+    blurb: "Where Wally listens, how each channel is configured, and who is waiting to pair.",
     heading: "Channels",
     loadError: "Cannot load ({error}).",
     configured: "Configured",
