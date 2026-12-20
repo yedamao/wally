@@ -1411,12 +1411,13 @@ fieldset.form-card { margin: 0; padding: 0; min-width: 0; }
   display: flex; flex-direction: column; gap: 2px;
 }
 .slash-item {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px;
   width: 100%; padding: 7px 10px; border: 0; border-radius: 8px;
   background: transparent; color: var(--fg-1); text-align: left; cursor: pointer;
   font-size: var(--fs-sm);
 }
-.slash-item code { font: 600 12.5px var(--font-mono); color: var(--accent); min-width: 76px; }
+.slash-item code { flex: none; width: 90px; font: 600 12.5px var(--font-mono); color: var(--accent); text-align: left; }
+.slash-item span { flex: 1; min-width: 0; text-align: left; }
 .slash-item.active, .slash-item:hover { background: var(--bg-3); color: var(--fg-0); }
 
 .chat-list-error {
