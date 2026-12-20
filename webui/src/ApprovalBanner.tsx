@@ -24,9 +24,20 @@ export function ApprovalBanner({ busy }: { busy: boolean }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), busy ? BUSY_POLL_MS : IDLE_POLL_MS);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void refresh();
+    };
+    poll();
+    const timer = setInterval(poll, busy ? BUSY_POLL_MS : IDLE_POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [busy, refresh]);
 
   useEffect(() => {

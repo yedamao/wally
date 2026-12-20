@@ -113,65 +113,110 @@ function Bubble({ message: m, onReply }: { message: Message; onReply: (text: str
 export function MessageList({
   transcript,
   conn,
+  chatId,
   onReply,
 }: {
   transcript: Transcript;
   conn: ConnState;
+  chatId?: string | null;
   onReply: (text: string) => void;
 }) {
   const t = useT();
   const ref = useRef<HTMLElement>(null);
+  const stickyRef = useRef(true);
+  const lastUserIdRef = useRef<number>(0);
+  const [showJump, setShowJump] = useState(false);
   const { messages, waiting, progress, pendingHidden } = transcript;
 
-  // Keep the newest text in view.
+  // Switching chats resets to sticky bottom.
+  useLayoutEffect(() => {
+    stickyRef.current = true;
+    setShowJump(false);
+    lastUserIdRef.current = 0;
+  }, [chatId]);
+
+  // Keep the newest text in view only while the reader is near the bottom
+  // (or just sent a new message), so scrolling up during streaming works.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [transcript]);
+    if (!el) return;
+    const last = messages[messages.length - 1];
+    if (last?.kind === "user" && last.id !== lastUserIdRef.current) {
+      lastUserIdRef.current = last.id;
+      stickyRef.current = true;
+      setShowJump(false);
+    }
+    if (stickyRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [transcript, messages, chatId]);
+
+  const onScroll = () => {
+    const el = ref.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+    stickyRef.current = atBottom;
+    setShowJump(!atBottom);
+  };
+
+  const jumpToBottom = () => {
+    const el = ref.current;
+    stickyRef.current = true;
+    setShowJump(false);
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
 
   const empty = messages.length === 0 && waiting === 0;
   return (
-    <section id="messages" className="thread" ref={ref} aria-live="polite">
-      <div className="thread-inner">
-        {empty && conn !== "closed" && (
-          <div className="empty">
-            <img src={botMark} alt="" />
-            <p>{conn === "open" ? t("messages.empty") : t("messages.loading")}</p>
-          </div>
-        )}
-        {messages.map((m) =>
-          m.kind === "thinking" ? (
-            <div key={m.id} className="msg assistant thinking-row">
-              <div className="body">
-                <Thinking message={m} />
-              </div>
+    <div className="thread-wrap">
+      <section id="messages" className="thread" ref={ref} onScroll={onScroll} aria-live="polite">
+        <div className="thread-inner">
+          {empty && conn !== "closed" && (
+            <div className="empty">
+              <img src={botMark} alt="" />
+              <p>{conn === "open" ? t("messages.empty") : t("messages.loading")}</p>
             </div>
-          ) : (
-            <Bubble key={m.id} message={m} onReply={onReply} />
-          ),
-        )}
-        {waiting > 0 && !pendingHidden && (
-          <div className="msg assistant pending">
-            <div className="body">
-              <div className="who-line">
-                <b>{t("messages.bot")}</b>
-              </div>
-              {progress === null ? (
-                <span className="typing" aria-label={t("messages.pending")} title={t("messages.pending")}>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              ) : (
-                <div className="tool-trace">
-                  <span className="spinner" aria-hidden="true" />
-                  {t("messages.working")} <code>{progress}</code>
+          )}
+          {messages.map((m) =>
+            m.kind === "thinking" ? (
+              <div key={m.id} className="msg assistant thinking-row">
+                <div className="body">
+                  <Thinking message={m} />
                 </div>
-              )}
+              </div>
+            ) : (
+              <Bubble key={m.id} message={m} onReply={onReply} />
+            ),
+          )}
+          {waiting > 0 && !pendingHidden && (
+            <div className="msg assistant pending">
+              <div className="body">
+                <div className="who-line">
+                  <b>{t("messages.bot")}</b>
+                </div>
+                {progress === null ? (
+                  <span className="typing" aria-label={t("messages.pending")} title={t("messages.pending")}>
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                ) : (
+                  <div className="tool-trace">
+                    <span className="spinner" aria-hidden="true" />
+                    {t("messages.working")} <code>{progress}</code>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-    </section>
+          )}
+        </div>
+      </section>
+      {showJump && messages.length > 0 && (
+        <button type="button" className="jump-bottom" onClick={jumpToBottom} aria-label={t("messages.jumpToBottom")}>
+          <Icon name="chevron" />
+          <span>{t("messages.jumpToBottom")}</span>
+        </button>
+      )}
+    </div>
   );
 }

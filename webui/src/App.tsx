@@ -1,28 +1,30 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { getStatus, listMCP, listSubagents, type ChatEntry, type MCPList, type Status, type SubagentList } from "./api";
 import { getAuth, logout, onSignInRequired } from "./auth";
 import { avatarColor, avatarLetter } from "./avatar";
-import { ChannelsPage } from "./ChannelsPage";
 import { ChatList, useChats } from "./ChatList";
-import { Composer } from "./Composer";
-import { CronPage } from "./CronPage";
+import { Composer, type ComposerHandle } from "./Composer";
 import { Icon, type IconName } from "./Icon";
 import { useT, type MessageKey, type T } from "./i18n";
-import { AppearancePage } from "./AppearancePage";
 import { ApprovalBanner } from "./ApprovalBanner";
 import { Login } from "./Login";
-import { MCPPage } from "./MCPPage";
-import { MemoryPage } from "./MemoryPage";
 import { MessageList } from "./MessageList";
-import { ModelsPage } from "./ModelsPage";
-import { ProvidersPage } from "./ProvidersPage";
 import { RestartButton } from "./RestartGateway";
 import { duration } from "./settings";
-import { SkillsPage } from "./SkillsPage";
-import { StatusPage } from "./StatusPage";
-import { TasksPage } from "./TasksPage";
-import { ToolsPage } from "./ToolsPage";
 import { useChat, type Connection } from "./useChat";
+
+// Lazy-load settings pages so the initial Chat workbench bundle stays small.
+const AppearancePage = lazy(() => import("./AppearancePage").then((m) => ({ default: m.AppearancePage })));
+const ChannelsPage = lazy(() => import("./ChannelsPage").then((m) => ({ default: m.ChannelsPage })));
+const CronPage = lazy(() => import("./CronPage").then((m) => ({ default: m.CronPage })));
+const MCPPage = lazy(() => import("./MCPPage").then((m) => ({ default: m.MCPPage })));
+const MemoryPage = lazy(() => import("./MemoryPage").then((m) => ({ default: m.MemoryPage })));
+const ModelsPage = lazy(() => import("./ModelsPage").then((m) => ({ default: m.ModelsPage })));
+const ProvidersPage = lazy(() => import("./ProvidersPage").then((m) => ({ default: m.ProvidersPage })));
+const SkillsPage = lazy(() => import("./SkillsPage").then((m) => ({ default: m.SkillsPage })));
+const StatusPage = lazy(() => import("./StatusPage").then((m) => ({ default: m.StatusPage })));
+const TasksPage = lazy(() => import("./TasksPage").then((m) => ({ default: m.TasksPage })));
+const ToolsPage = lazy(() => import("./ToolsPage").then((m) => ({ default: m.ToolsPage })));
 
 type Gate = "checking" | "sign-in" | "ready";
 type SettingsView = "status" | "channels" | "tasks" | "cron" | "models" | "providers" | "skills" | "memory" | "tools" | "mcp" | "appearance";
@@ -197,18 +199,94 @@ function ChatView({
   const t = useT();
   const [sidebar, setSidebar] = useState<"" | "open" | "collapsed">("");
   const [model, setModel] = useState("");
+  const [runningTasks, setRunningTasks] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<ComposerHandle>(null);
   const menu = usePopover();
 
   useEffect(() => {
+    if (conn.state !== "open" && model) return;
     getStatus()
       .then((s) => setModel(s.model))
-      .catch(() => setModel(""));
-  }, []);
+      .catch(() => {});
+  }, [conn.state]);
 
-  const select = (id: string | null) => {
-    setSidebar((s) => (s === "open" ? "" : s));
-    setReply(null);
-    switchChat(id);
+  // Gently poll running background subagent count while the tab is visible.
+  useEffect(() => {
+    const refresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      listSubagents()
+        .then((res) => setRunningTasks(res.running ?? 0))
+        .catch(() => setRunningTasks(0));
+    };
+    refresh();
+    const timer = setInterval(refresh, 6000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [transcript.waiting]);
+
+  const select = useCallback(
+    (id: string | null) => {
+      setSidebar((s) => (s === "open" ? "" : s));
+      setReply(null);
+      switchChat(id);
+    },
+    [setReply, switchChat],
+  );
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K focuses chat search, Cmd/Ctrl+Shift+O starts a new chat.
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (!(ev.metaKey || ev.ctrlKey) || ev.altKey) return;
+      const key = ev.key.toLowerCase();
+      if (key === "k" && !ev.shiftKey) {
+        ev.preventDefault();
+        setSidebar((s) => (s === "collapsed" ? "" : s));
+        requestAnimationFrame(() => searchRef.current?.focus());
+      } else if (key === "o" && ev.shiftKey) {
+        ev.preventDefault();
+        select(null);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [select]);
+
+  const hasFiles = (ev: DragEvent) => Array.from(ev.dataTransfer?.types ?? []).includes("Files");
+  const onDragEnter = (ev: DragEvent) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth.current++;
+    setDragging(true);
+  };
+  const onDragOver = (ev: DragEvent) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "copy";
+  };
+  const onDragLeave = (ev: DragEvent) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const onDrop = (ev: DragEvent) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    const files = Array.from(ev.dataTransfer?.files ?? []);
+    if (files.length > 0 && conn.state === "open") {
+      composerRef.current?.attachFiles(files);
+    }
   };
 
   // Deleting the current chat starts a new one, as New chat does.
@@ -241,6 +319,7 @@ function ChatView({
           chats={chats}
           active={chatId}
           replyRunning={transcript.waiting > 0}
+          searchRef={searchRef}
           onSelect={select}
           onNew={() => select(null)}
           onChanged={reload}
@@ -271,7 +350,16 @@ function ChatView({
                 <Icon name="activity" />
                 {t("header.status")}
               </a>
-              <a href="#/mcp" role="menuitem">
+              <a href="#/tasks" role="menuitem">
+                <Icon name="clock" />
+                {t("nav.tasks")}
+                {runningTasks > 0 && <span className="count">{runningTasks}</span>}
+              </a>
+              <a href="#/memory" role="menuitem">
+                <Icon name="search" />
+                {t("nav.memory")}
+              </a>
+              <a href="#/tools" role="menuitem">
                 <Icon name="settings" />
                 {t("header.settings")}
               </a>
@@ -294,7 +382,21 @@ function ChatView({
         </div>
       </aside>
       <div className="scrim" onClick={() => setSidebar("")} />
-      <main className="main">
+      <main
+        className={"main" + (dragging ? " dragging" : "")}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        {dragging && (
+          <div className="drop-overlay" aria-hidden="true">
+            <div className="drop-card">
+              <Icon name="paperclip" />
+              <span>{t("composer.dropFiles")}</span>
+            </div>
+          </div>
+        )}
         <header className="topbar">
           <button
             type="button"
@@ -320,10 +422,18 @@ function ChatView({
             <h1>{title}</h1>
           </div>
           <div className="spacer" />
+          {runningTasks > 0 && (
+            <a className="pill tasks-pill" href="#/tasks" title={t("nav.tasksRunning", { count: runningTasks })}>
+              <span className="dot ok" />
+              {t("nav.tasksRunning", { count: runningTasks })}
+            </a>
+          )}
+          <ConnectionPill conn={conn} />
         </header>
-        <MessageList transcript={transcript} conn={conn.state} onReply={setReply} />
+        <MessageList transcript={transcript} conn={conn.state} chatId={chatId} onReply={setReply} />
         <ApprovalBanner busy={transcript.waiting > 0} />
         <Composer
+          ref={composerRef}
           canSend={conn.state === "open"}
           busy={transcript.waiting > 0}
           onSend={send}
@@ -448,17 +558,19 @@ function SettingsShell({ view, conn, onGo }: { view: SettingsView; conn: Connect
           <div className="spacer" />
           <ConnectionPill conn={conn} />
         </header>
-        {view === "status" && <StatusPage />}
-        {view === "tasks" && <TasksPage />}
-        {view === "cron" && <CronPage />}
-        {view === "channels" && <ChannelsPage />}
-        {view === "models" && <ModelsPage />}
-        {view === "providers" && <ProvidersPage />}
-        {view === "skills" && <SkillsPage />}
-        {view === "memory" && <MemoryPage />}
-        {view === "tools" && <ToolsPage />}
-        {view === "mcp" && <MCPPage />}
-        {view === "appearance" && <AppearancePage />}
+        <Suspense fallback={<p className="page-empty">{t("common.loading")}</p>}>
+          {view === "status" && <StatusPage />}
+          {view === "tasks" && <TasksPage />}
+          {view === "cron" && <CronPage />}
+          {view === "channels" && <ChannelsPage />}
+          {view === "models" && <ModelsPage />}
+          {view === "providers" && <ProvidersPage />}
+          {view === "skills" && <SkillsPage />}
+          {view === "memory" && <MemoryPage />}
+          {view === "tools" && <ToolsPage />}
+          {view === "mcp" && <MCPPage />}
+          {view === "appearance" && <AppearancePage />}
+        </Suspense>
       </main>
     </div>
   );
