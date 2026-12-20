@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchSlashCommands, SLASH_COMMANDS } from "./slash.ts";
+import { exactSlashCommand, matchSlashCommands, SLASH_COMMANDS } from "./slash.ts";
 
 test("matchSlashCommands returns all commands on leading slash", () => {
   assert.equal(matchSlashCommands("/").length, SLASH_COMMANDS.length);
@@ -12,6 +12,14 @@ test("matchSlashCommands returns all commands on leading slash", () => {
     matchSlashCommands("/ST").map((c) => c.name),
     ["/stop"],
   );
+});
+
+test("exactSlashCommand matches only a full command name", () => {
+  assert.equal(exactSlashCommand("/"), undefined);
+  assert.equal(exactSlashCommand("/n"), undefined);
+  assert.equal(exactSlashCommand("/new extra"), undefined);
+  assert.equal(exactSlashCommand("/new")?.name, "/new");
+  assert.equal(exactSlashCommand("  /NEW ")?.name, "/new");
 });
 
 test("matchSlashCommands ignores normal text, unknown commands, and multi-token input", () => {

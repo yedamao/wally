@@ -17,3 +17,11 @@ export function matchSlashCommands(input: string): SlashCommand[] {
   const q = input.toLowerCase();
   return SLASH_COMMANDS.filter((c) => c.name.startsWith(q));
 }
+
+// exactSlashCommand returns the command whose name equals input, ignoring
+// case and surrounding space. A partial prefix such as "/" is not a match,
+// so Enter must not run the highlighted menu item.
+export function exactSlashCommand(input: string): SlashCommand | undefined {
+  const q = input.trim().toLowerCase();
+  return SLASH_COMMANDS.find((c) => c.name === q);
+}
