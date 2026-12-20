@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { useT } from "./i18n";
 import { attachmentText, type MediaRef } from "./media";
 import { formatQuotedUserMessage, quoteSnippet } from "./quote";
-import { matchSlashCommands, type SlashCommand } from "./slash";
+import { exactSlashCommand, matchSlashCommands, type SlashCommand } from "./slash";
 
 export interface ComposerHandle {
   attachFiles: (files: File[]) => void;
@@ -113,7 +113,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       }
       if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
         ev.preventDefault();
-        pickSlash(slashMatches[activeSlashIndex]);
+        // A bare "/" matches every command and highlights /new. Running the
+        // highlight would clear the session, so Enter runs a command only
+        // when the text is already that command. Otherwise send what was typed.
+        const exact = exactSlashCommand(text);
+        if (exact) pickSlash(exact);
+        else send();
         return;
       }
     }
