@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { uploadFile, type Upload } from "./api";
-import { fileExt } from "./Attachments";
+import { fileExt, fileKindClass } from "./Attachments";
 import { clipboardFiles } from "./clipboard";
 import { Icon } from "./Icon";
 import { useT } from "./i18n";
@@ -204,7 +204,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           <div className="chips">
             {attached.map((a) => (
               <span key={a.path} className="attach">
-                <span className={"file-ico" + (a.kind === "image" ? " img" : "")}>{fileExt(a.name)}</span>
+                <span className={"file-ico " + fileKindClass(a.name, a.kind)}>{fileExt(a.name)}</span>
                 <span className="attach-name">
                   <b>{a.name}</b>
                 </span>
