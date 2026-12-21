@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachmentText, imagesInText, isMediaImage, isMediaURL, mediaRefs } from "./media.ts";
+import { attachmentText, imagesInText, isMediaImage, isMediaURL, mediaRefs, parseUserAttachments } from "./media.ts";
 
 test("isMediaURL", () => {
   assert.ok(isMediaURL("/ui/media/a.png"));
@@ -61,4 +61,41 @@ test("imagesInText", () => {
     { url: "/ui/media/b.gif", name: "b.gif", kind: "image" },
   ]);
   assert.deepEqual(imagesInText("![x](uploads/a.png) ![y](https://e/x.png) ![z](/ui/media/r.pdf)"), []);
+});
+
+test("parseUserAttachments strips upload markdown and recovers files from history", () => {
+  // Attachment-only message (like uploading a CSV without text)
+  assert.deepEqual(parseUserAttachments("[43659539.csv](uploads/d5uya7gj-43659539.csv)"), {
+    text: "",
+    media: [{ url: "/ui/media/uploads/d5uya7gj-43659539.csv", name: "43659539.csv", kind: "file" }],
+  });
+
+  // Text + attachment, deduplicating against existing live media
+  assert.deepEqual(
+    parseUserAttachments("Please summarize this\n\n[report.pdf](uploads/abc12345-report.pdf)", [
+      { url: "/ui/media/uploads/abc12345-report.pdf", name: "report.pdf", kind: "file" },
+    ]),
+    {
+      text: "Please summarize this",
+      media: [{ url: "/ui/media/uploads/abc12345-report.pdf", name: "report.pdf", kind: "file" }],
+    },
+  );
+
+  // Rewritten /ui/media/ image and file links are extracted and stripped; normal web links stay intact
+  assert.deepEqual(
+    parseUserAttachments("check [docs](https://example.com)\n\n![chart](/ui/media/uploads/a-chart.png)\n\n[data.csv](/ui/media/uploads/b-data.csv)"),
+    {
+      text: "check [docs](https://example.com)",
+      media: [
+        { url: "/ui/media/uploads/a-chart.png", name: "chart", kind: "image" },
+        { url: "/ui/media/uploads/b-data.csv", name: "data.csv", kind: "file" },
+      ],
+    },
+  );
+
+  // Path traversal or non-upload relative links are left untouched as plain text
+  assert.deepEqual(parseUserAttachments("[secret](uploads/../.env) and [note](notes/a.md)"), {
+    text: "[secret](uploads/../.env) and [note](notes/a.md)",
+    media: [],
+  });
 });

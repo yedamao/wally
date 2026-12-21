@@ -704,8 +704,16 @@ select option { background: var(--bg-2); color: var(--fg-0); }
   border: 1px solid var(--line-strong);
   background: var(--bg-2);
 }
-.attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.attachments:first-child { margin-top: 0; }
 .bubble .attachments { justify-content: flex-end; }
+.bubble.media-only {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  border-radius: 0;
+}
 .attachments .media-img { max-width: 220px; max-height: 160px; }
 
 .lightbox {
@@ -754,26 +762,73 @@ select option { background: var(--bg-2); color: var(--fg-0); }
   .lightbox-next { right: 8px; }
 }
 .file-chip {
-  display: inline-flex; align-items: center; gap: 8px;
-  max-width: 100%;
-  padding: 5px 12px 5px 6px;
-  border-radius: var(--r-md);
-  background: var(--inset-soft);
+  display: inline-flex; align-items: center; gap: 10px;
+  min-width: 196px; max-width: min(100%, 320px);
+  padding: 8px 10px 8px 8px;
+  border-radius: 12px;
+  background: var(--bg-2);
   border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-1);
   color: var(--fg-0);
   font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
+  text-decoration: none;
+  transition: border-color .15s var(--ease), background-color .15s var(--ease), transform .15s var(--ease);
 }
-.file-chip:hover { border-color: var(--accent); text-decoration: none; }
-.file-chip > svg { width: 15px; height: 15px; margin-left: 4px; color: var(--fg-2); }
-.file-ico {
-  min-width: 28px; height: 28px; padding: 0 4px; border-radius: 7px;
+.file-chip:hover {
+  border-color: var(--accent);
+  background: var(--bg-3);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+.file-chip.link-chip {
+  min-width: 0;
+  padding: 7px 12px 7px 10px;
+  gap: 8px;
+}
+.file-chip.link-chip > svg { width: 15px; height: 15px; flex: none; color: var(--fg-2); }
+.file-meta {
+  display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px;
+  text-align: left;
+}
+.file-name {
+  display: block;
+  font-size: var(--fs-md); font-weight: 550; line-height: 1.25;
+  color: var(--fg-0);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.file-sub {
+  display: block;
+  font-size: var(--fs-xs); line-height: 1.25;
+  color: var(--fg-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.file-dl {
+  width: 26px; height: 26px; border-radius: 8px; flex: none;
   display: inline-grid; place-items: center;
-  background: var(--err-soft); color: var(--err);
-  font: 700 9.5px var(--font-mono);
+  color: var(--fg-3);
+  transition: color .15s var(--ease), background-color .15s var(--ease);
+}
+.file-dl svg { width: 14px; height: 14px; }
+.file-chip:hover .file-dl {
+  color: var(--accent-hi);
+  background: var(--accent-soft);
+}
+.file-ico {
+  min-width: 34px; height: 34px; padding: 0 5px; border-radius: 9px;
+  display: inline-grid; place-items: center;
+  background: var(--bg-3); color: var(--fg-1);
+  font: 700 10px var(--font-mono);
+  letter-spacing: 0.02em;
   flex: none;
 }
+.file-ico.sheet { background: var(--ok-soft); color: var(--ok); }
+.file-ico.pdf { background: var(--err-soft); color: var(--err); }
+.file-ico.doc { background: var(--info-soft); color: var(--info); }
+.file-ico.code { background: var(--accent-soft); color: var(--accent-hi); }
+.file-ico.archive { background: var(--warn-soft); color: var(--warn); }
 .file-ico.img { background: var(--info-soft); color: var(--info); }
+.file-ico.neutral { background: var(--bg-3); color: var(--fg-1); }
+.attach .file-ico { min-width: 28px; height: 28px; border-radius: 7px; font-size: 9.5px; }
 
 /* ───────────────────────── Composer ───────────────────────── */
 .composer-wrap { position: relative; flex: none; padding: 0 24px 18px; }

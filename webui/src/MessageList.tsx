@@ -2,19 +2,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Attachments } from "./Attachments";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
-import { imagesInText, type MediaRef } from "./media";
+import { parseUserAttachments } from "./media";
 import { parseQuotedUserMessage } from "./quote";
 import type { Message, Transcript } from "./transcript";
 import type { ConnState } from "./useChat";
 import { useT } from "./i18n";
-
-// attachments are a message's files; a user message's plain text (its
-// quote aside) also shows the workspace images its markdown names.
-function attachments(m: Message, text: string): MediaRef[] {
-  const media = m.media ?? [];
-  if (m.kind !== "user") return media;
-  return [...media, ...imagesInText(text).filter((i) => !media.some((r) => r.url === i.url))];
-}
 
 // Thinking shows a turn's streamed model thinking as plain text in a
 // panel that is open while it streams and collapses when it ends; the
@@ -66,17 +58,19 @@ function Bubble({ message: m, onReply }: { message: Message; onReply: (text: str
   const canReply = !m.streaming && (m.kind === "user" || m.kind === "assistant") && content.trim() !== "";
   const actions = canReply && <MessageActions content={content} onReply={onReply} />;
   if (m.kind === "user") {
+    const { text: visibleText, media } = parseUserAttachments(content, m.media ?? []);
+    const mediaOnly = !quotedContext && !visibleText && media.length > 0;
     return (
       <div className="msg user">
         <div className="user-col">
-          <div className="bubble">
+          <div className={"bubble" + (mediaOnly ? " media-only" : "")}>
             {quotedContext && (
               <blockquote className="quote">
                 <span>{quotedContext}</span>
               </blockquote>
             )}
-            {content && <div className="user-text">{content}</div>}
-            <Attachments media={attachments(m, content)} />
+            {visibleText && <div className="user-text">{visibleText}</div>}
+            <Attachments media={media} />
           </div>
         </div>
         {actions}
@@ -100,7 +94,7 @@ function Bubble({ message: m, onReply }: { message: Message; onReply: (text: str
         <div className="prose">
           <Markdown text={content} />
         </div>
-        <Attachments media={attachments(m, content)} />
+        <Attachments media={m.media ?? []} />
       </div>
       {actions}
     </div>

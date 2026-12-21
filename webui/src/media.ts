@@ -94,7 +94,7 @@ export function attachmentText(a: { path: string; name: string; kind: string }):
   return (a.kind === "image" ? "!" : "") + "[" + label + "](" + a.path + ")";
 }
 
-const markdownImage =/!\[([^\]\n]*)\]\((\/ui\/media\/[^)\s]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
+const markdownImage = /!\[([^\]\n]*)\]\((\/ui\/media\/[^)\s]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
 
 // imagesInText returns the media images a user message's markdown names
 // (the gateway rewrites workspace paths to media URLs), so the plain-text
@@ -108,4 +108,45 @@ export function imagesInText(text: string): MediaRef[] {
     }
   }
   return out;
+}
+
+const markdownAttachment = /(!?)\[([^\]\n]*)\]\(([^)\s]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
+
+function resolveAttachmentURL(target: string): string | null {
+  if (target.startsWith(MEDIA_PREFIX)) {
+    return isMediaURL(target) ? target : null;
+  }
+  if (target.startsWith("uploads/")) {
+    const url = MEDIA_PREFIX + target;
+    return isMediaURL(url) ? url : null;
+  }
+  return null;
+}
+
+// parseUserAttachments extracts workspace attachment markdown links/images
+// (both rewritten /ui/media/... URLs and raw uploads/... paths) from a user
+// message, merges them with existing media refs, and strips those raw
+// markdown tokens from the visible bubble text.
+export function parseUserAttachments(text: string, existing: MediaRef[] = []): { text: string; media: MediaRef[] } {
+  const media: MediaRef[] = [...existing];
+  let stripped = false;
+  const cleaned = text.replace(markdownAttachment, (match, _bang: string, label: string, target: string) => {
+    const url = resolveAttachmentURL(target);
+    if (!url) return match;
+    stripped = true;
+    if (!media.some((r) => r.url === url)) {
+      media.push({
+        url,
+        name: label || mediaName(url),
+        kind: isMediaImage(url) ? "image" : "file",
+      });
+    }
+    return "";
+  });
+  if (!stripped) return { text, media };
+  const visible = cleaned
+    .replace(/^[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { text: visible, media };
 }
