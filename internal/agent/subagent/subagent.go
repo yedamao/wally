@@ -683,6 +683,8 @@ func sanitizeRoutingMetadata(meta map[string]any) map[string]any {
 	}
 	out := maps.Clone(meta)
 	delete(out, bus.MetaProgress)
+	delete(out, bus.MetaToolEnd)
+	delete(out, bus.MetaToolEvent)
 	delete(out, bus.MetaDelta)
 	delete(out, bus.MetaThinking)
 	delete(out, bus.MetaThinkingEnd)

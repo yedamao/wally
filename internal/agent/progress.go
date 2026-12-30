@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/providers"
@@ -30,6 +32,8 @@ var hintFormats = map[string]hintFormat{
 	"write_file":    {keys: []string{"path", "file_path"}, prefix: "write ", path: true},
 	"edit_file":     {keys: []string{"path", "file_path"}, prefix: "edit ", path: true},
 	"list_dir":      {keys: []string{"path"}, prefix: "ls ", path: true},
+	"find_files":    {keys: []string{"pattern", "path"}, prefix: "find "},
+	"search_files":  {keys: []string{"pattern", "query"}, prefix: `grep "`, suffix: `"`},
 	"exec":          {keys: []string{"command"}, prefix: "$ "},
 	"web_fetch":     {keys: []string{"url"}, prefix: "fetch "},
 	"browser":       {keys: []string{"url", "action"}, prefix: "browser "},
@@ -121,27 +125,126 @@ func shortenPath(p string, n int) string {
 }
 
 // progressHooks reports a turn to the chat it came from: a progress
-// update (see bus.IsProgress) as each tool call starts, each streamed
-// piece of the reply (see bus.IsDelta), and the model's streamed thinking
-// (see bus.IsThinking and bus.IsThinkingEnd).
+// update (see bus.IsProgress) as each tool call starts, a tool-end
+// update (see bus.IsToolEnd) when it finishes, each streamed piece of
+// the reply (see bus.IsDelta), and the model's streamed thinking (see
+// bus.IsThinking and bus.IsThinkingEnd).
 type progressHooks struct {
 	NopHooks
 	bus     *bus.MessageBus
 	channel string
 	chatID  string
 	meta    map[string]any
+
+	mu      sync.Mutex
+	started map[string]time.Time
 }
 
 // newProgressHooks returns hooks that report msg's turn back to its chat.
 func newProgressHooks(b *bus.MessageBus, msg bus.InboundMessage) *progressHooks {
-	return &progressHooks{bus: b, channel: msg.Channel, chatID: msg.ChatID, meta: msg.Metadata}
+	return &progressHooks{
+		bus:     b,
+		channel: msg.Channel,
+		chatID:  msg.ChatID,
+		meta:    msg.Metadata,
+		started: map[string]time.Time{},
+	}
 }
 
-// OnToolStart publishes the call's hint. It is safe for concurrent use:
-// every update gets its own Metadata map. A failed publish (the turn is
-// ending) is ignored.
+// OnToolStart publishes the call's hint and structured ToolEvent. It is
+// safe for concurrent use: every update gets its own Metadata map. A
+// failed publish (the turn is ending) is ignored.
 func (h *progressHooks) OnToolStart(ctx context.Context, call providers.ToolCall) {
-	h.publish(ctx, bus.MetaProgress, ToolHint(call))
+	hint := ToolHint(call)
+	if call.ID != "" {
+		h.mu.Lock()
+		h.started[call.ID] = time.Now()
+		h.mu.Unlock()
+	}
+	h.publishTool(ctx, bus.MetaProgress, hint, bus.ToolEvent{
+		ID:     call.ID,
+		Name:   call.Name,
+		Hint:   hint,
+		Status: "running",
+		Input:  toolInputPreview(call),
+	})
+}
+
+// OnToolEnd publishes the completed tool call with its duration, output
+// preview, and error summary (if any). Safe for concurrent use.
+func (h *progressHooks) OnToolEnd(ctx context.Context, call providers.ToolCall, result tools.Result) {
+	hint := ToolHint(call)
+	var durMS int64
+	if call.ID != "" {
+		h.mu.Lock()
+		if t0, ok := h.started[call.ID]; ok {
+			durMS = max(time.Since(t0).Milliseconds(), 0)
+			delete(h.started, call.ID)
+		}
+		h.mu.Unlock()
+	}
+	ev := bus.ToolEvent{
+		ID:         call.ID,
+		Name:       call.Name,
+		Hint:       hint,
+		Status:     "done",
+		DurationMS: durMS,
+		Output:     shortenBlock(result.Content, 2400),
+	}
+	if result.IsError {
+		ev.Status = "error"
+		ev.Error = toolErrorSummary(result.Content)
+	}
+	h.publishTool(ctx, bus.MetaToolEnd, hint, ev)
+}
+
+func toolInputPreview(call providers.ToolCall) string {
+	if len(call.Arguments) == 0 {
+		return ""
+	}
+	if call.Name == "exec" {
+		var args struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(call.Arguments, &args) == nil && strings.TrimSpace(args.Command) != "" {
+			return shortenBlock(strings.TrimSpace(args.Command), 2000)
+		}
+	}
+	var obj any
+	if json.Unmarshal(call.Arguments, &obj) == nil {
+		if pretty, err := json.MarshalIndent(obj, "", "  "); err == nil {
+			s := string(pretty)
+			if s == "{}" || s == "null" {
+				return ""
+			}
+			return shortenBlock(s, 2000)
+		}
+	}
+	return shortenBlock(strings.TrimSpace(string(call.Arguments)), 2000)
+}
+
+func shortenBlock(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return strings.TrimRight(string(r[:maxRunes-1]), " \t\n") + "…"
+}
+
+func toolErrorSummary(out string) string {
+	line := oneLine(out)
+	return shorten(line, 160)
+}
+
+func (h *progressHooks) publishTool(ctx context.Context, key, content string, ev bus.ToolEvent) {
+	meta := maps.Clone(h.meta)
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta[key] = true
+	meta[bus.MetaToolEvent] = ev
+	_ = h.bus.PublishOutbound(ctx, bus.OutboundMessage{Channel: h.channel, ChatID: h.chatID, Content: content, Metadata: meta})
 }
 
 // OnDelta publishes a streamed piece of the reply. A failed publish is

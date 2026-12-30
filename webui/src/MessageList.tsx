@@ -1,28 +1,230 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Attachments } from "./Attachments";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { Markdown } from "./Markdown";
 import { parseUserAttachments } from "./media";
 import { parseQuotedUserMessage } from "./quote";
-import type { Message, Transcript } from "./transcript";
+import type { Message, ToolStep, Transcript } from "./transcript";
 import type { ConnState } from "./useChat";
 import { useT } from "./i18n";
 
-// Thinking shows a turn's streamed model thinking as plain text in a
-// panel that is open while it streams and collapses when it ends; the
-// reader can still open it again.
-function Thinking({ message }: { message: Message }) {
+function formatToolDuration(ms?: number): string {
+  if (ms === undefined || ms <= 0) return "";
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
+}
+
+function toolIconName(name: string): IconName {
+  if (name === "exec") return "terminal";
+  if (name === "read_file" || name === "write_file" || name === "edit_file" || name === "list_dir") return "file";
+  if (name === "search_files" || name === "find_files" || name === "web_search" || name === "memory_recall") return "search";
+  if (name === "web_fetch" || name === "browser") return "link";
+  if (name.startsWith("mcp_")) return "plug";
+  return "sparkle";
+}
+
+function thinkingSummary(text: string): string {
+  const first = text
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  return first ?? "";
+}
+
+function ActivityCodeBlock({ lang, code, error }: { lang: string; code: string; error?: boolean }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
+  return (
+    <div className={"activity-code" + (error ? " is-error" : "")}>
+      <div className="activity-code-head">
+        <span>{lang}</span>
+        <button type="button" className="activity-copy" onClick={copy}>
+          <Icon name={copied ? "check" : "copy"} />
+          <span>{t(copied ? "messages.copied" : "messages.copy")}</span>
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function ToolActivityStep({ step }: { step: ToolStep }) {
+  const t = useT();
+  const [open, setOpen] = useState(step.status === "error");
+  const isExec = step.name === "exec";
+  const displayTitle = isExec && step.input ? step.input : step.hint;
+  const hasDetails = Boolean(step.input || step.output || step.error);
+  const dur = formatToolDuration(step.durationMs);
+
+  return (
+    <li className={"activity-step " + step.status + (open ? " open" : "")}>
+      <span className="activity-rail" aria-hidden="true">
+        <span className="activity-node">
+          {step.status === "running" ? (
+            <span className="spinner" />
+          ) : (
+            <Icon name={step.status === "error" ? "alert" : toolIconName(step.name)} />
+          )}
+        </span>
+      </span>
+      <div className="activity-body">
+        <button
+          type="button"
+          className="activity-head"
+          disabled={!hasDetails}
+          aria-expanded={hasDetails ? open : undefined}
+          onClick={() => hasDetails && setOpen((o) => !o)}
+        >
+          <span className="activity-title">{displayTitle}</span>
+          <span className="activity-meta">
+            {dur && <span className="activity-dur">{dur}</span>}
+            {hasDetails && <Icon name="chevron" className="activity-caret" />}
+          </span>
+        </button>
+        {open && hasDetails && (
+          <div className="activity-detail">
+            {step.input && (
+              <ActivityCodeBlock
+                lang={isExec ? "sh" : t("messages.toolArgs")}
+                code={isExec ? `$ ${step.input}` : step.input}
+              />
+            )}
+            {step.output && (
+              <ActivityCodeBlock
+                lang={t("messages.toolOutput")}
+                code={step.output}
+                error={step.status === "error"}
+              />
+            )}
+            {!step.output && step.error && (
+              <ActivityCodeBlock lang={t("messages.toolOutput")} code={step.error} error />
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function ThinkingActivityStep({ message }: { message: Message }) {
   const t = useT();
   const live = !!message.streaming;
+  const [open, setOpen] = useState(live);
+  useEffect(() => {
+    setOpen(live);
+  }, [live]);
+
+  const summary = thinkingSummary(message.content) || t(live ? "messages.thinking" : "messages.thought");
+
   return (
-    <details className={"thinking" + (live ? " streaming" : "")} open={live}>
+    <li className={"activity-step thinking-step" + (live ? " running" : " done") + (open ? " open" : "")}>
+      <span className="activity-rail" aria-hidden="true">
+        <span className="activity-node">
+          <span className={"activity-dot" + (live ? " pulsing" : "")} />
+        </span>
+      </span>
+      <div className="activity-body">
+        <button type="button" className="activity-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <span className="activity-title">{summary}</span>
+          <span className="activity-meta">
+            <Icon name="chevron" className="activity-caret" />
+          </span>
+        </button>
+        {open && <div className={"activity-thought" + (live ? " streaming" : "")}>{message.content}</div>}
+      </div>
+    </li>
+  );
+}
+
+// TurnActivity renders a turn's thinking + tool calls as a unified,
+// Antigravity-style vertical timeline where each step can expand its
+// command/arguments and output preview.
+function TurnActivity({ items }: { items: Message[] }) {
+  const t = useT();
+  const live = items.some((m) => m.streaming);
+  const [open, setOpen] = useState(live);
+  useEffect(() => {
+    setOpen(live);
+  }, [live]);
+
+  const toolSteps = items.flatMap((m) => (m.kind === "tools" ? m.tools ?? [] : []));
+  const runningTools = toolSteps.filter((s) => s.status === "running");
+  const failed = toolSteps.filter((s) => s.status === "error").length;
+  const totalMs = toolSteps.reduce((sum, s) => sum + (s.durationMs ?? 0), 0);
+  const totalDur = formatToolDuration(totalMs);
+
+  let label: string;
+  if (live && runningTools.length > 0) {
+    label = t("messages.toolRunning", { hint: runningTools[runningTools.length - 1].hint });
+  } else if (live) {
+    label = t("messages.thinking");
+  } else if (failed > 0) {
+    label = failed === 1 ? t("messages.toolsFailedOne") : t("messages.toolsFailedMany", { count: failed });
+  } else if (toolSteps.length > 0) {
+    label =
+      toolSteps.length === 1
+        ? t("messages.toolsUsedOne")
+        : t("messages.toolsUsedMany", { count: toolSteps.length });
+  } else {
+    label = t("messages.thought");
+  }
+
+  return (
+    <details
+      className={"activity-panel" + (live ? " streaming" : "") + (failed > 0 ? " has-error" : "")}
+      open={open}
+      onToggle={(ev) => setOpen(ev.currentTarget.open)}
+    >
       <summary>
-        <Icon name="sparkle" />
-        {live ? t("messages.thinking") : t("messages.thought")}
+        {live ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <Icon name={failed > 0 ? "alert" : toolSteps.length > 0 ? "terminal" : "sparkle"} className="activity-summary-ico" />
+        )}
+        <span className="activity-summary-label">{label}</span>
+        {!live && totalDur && <span className="activity-summary-dur">{totalDur}</span>}
+        <Icon name="chevron" className="tool-chevron" />
       </summary>
-      <div className="thinking-text">{message.content}</div>
+      <ol className="activity-timeline">
+        {items.map((m) =>
+          m.kind === "thinking" ? (
+            <ThinkingActivityStep key={`t-${m.id}`} message={m} />
+          ) : (
+            (m.tools ?? []).map((step, idx) => <ToolActivityStep key={step.id || `${m.id}-${idx}`} step={step} />)
+          ),
+        )}
+      </ol>
     </details>
   );
+}
+
+type RenderEntry =
+  | { kind: "activity"; key: string; items: Message[] }
+  | { kind: "bubble"; key: number; message: Message };
+
+function groupMessages(messages: Message[]): RenderEntry[] {
+  const out: RenderEntry[] = [];
+  for (const m of messages) {
+    if (m.kind === "thinking" || m.kind === "tools") {
+      const prev = out[out.length - 1];
+      if (prev && prev.kind === "activity") {
+        prev.items.push(m);
+      } else {
+        out.push({ kind: "activity", key: `act-${m.id}`, items: [m] });
+      }
+    } else {
+      out.push({ kind: "bubble", key: m.id, message: m });
+    }
+  }
+  return out;
 }
 
 // MessageActions are a message's hover actions: reply quoting it, copy.
@@ -171,15 +373,15 @@ export function MessageList({
               <p>{conn === "open" ? t("messages.empty") : t("messages.loading")}</p>
             </div>
           )}
-          {messages.map((m) =>
-            m.kind === "thinking" ? (
-              <div key={m.id} className="msg assistant thinking-row">
+          {groupMessages(messages).map((entry) =>
+            entry.kind === "activity" ? (
+              <div key={entry.key} className="msg assistant thinking-row">
                 <div className="body">
-                  <Thinking message={m} />
+                  <TurnActivity items={entry.items} />
                 </div>
               </div>
             ) : (
-              <Bubble key={m.id} message={m} onReply={onReply} />
+              <Bubble key={entry.key} message={entry.message} onReply={onReply} />
             ),
           )}
           {waiting > 0 && !pendingHidden && (

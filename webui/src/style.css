@@ -611,6 +611,147 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .thinking .thinking-text { padding: 0 12px 10px 30px; max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-style: italic; }
 .thinking.streaming .thinking-text::after { content: "▍"; color: var(--fg-3); }
 
+/* Unified Antigravity-style Turn Activity timeline */
+.activity-panel {
+  display: inline-block; max-width: 100%;
+  font-size: var(--fs-sm); color: var(--fg-2);
+  border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line);
+  overflow: hidden;
+}
+.activity-panel[open] { display: block; }
+.activity-panel.has-error { border-color: color-mix(in srgb, var(--err) 35%, var(--line)); }
+.activity-panel > summary {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px 7px 10px;
+  cursor: pointer; user-select: none; list-style: none;
+}
+.activity-panel > summary::-webkit-details-marker { display: none; }
+.activity-panel > summary:hover { color: var(--fg-1); }
+.activity-summary-ico { width: 14px; height: 14px; flex: none; color: var(--accent-hi); }
+.activity-panel.has-error .activity-summary-ico { color: var(--err); }
+.activity-summary-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.activity-summary-dur { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-3); flex: none; }
+.tool-chevron { width: 14px; height: 14px; flex: none; color: var(--fg-3); margin-left: auto; transition: transform .15s var(--ease); }
+.activity-panel[open] > summary .tool-chevron { transform: rotate(180deg); }
+
+.activity-timeline {
+  list-style: none; margin: 0; padding: 10px 14px 12px 12px;
+  border-top: 1px solid var(--line);
+  display: flex; flex-direction: column;
+}
+.activity-step {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px;
+  position: relative;
+  padding-bottom: 12px;
+}
+.activity-step:last-child { padding-bottom: 0; }
+.activity-rail {
+  position: relative;
+  display: flex; justify-content: center;
+}
+.activity-step:not(:last-child) .activity-rail::after {
+  content: "";
+  position: absolute;
+  top: 22px; bottom: -12px; left: 50%;
+  width: 1px; transform: translateX(-50%);
+  background: var(--line-strong);
+  opacity: 0.65;
+}
+.activity-node {
+  width: 20px; height: 20px;
+  display: inline-grid; place-items: center;
+  color: var(--fg-2);
+  margin-top: 1px;
+}
+.activity-node svg { width: 14px; height: 14px; }
+.activity-step.error .activity-node { color: var(--err); }
+.activity-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--fg-3);
+}
+.activity-dot.pulsing {
+  background: var(--accent-hi);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.activity-body { min-width: 0; }
+.activity-head {
+  width: 100%; min-height: 22px; padding: 0;
+  border: 0; background: none;
+  display: flex; align-items: flex-start; gap: 10px;
+  text-align: left; color: var(--fg-1);
+  cursor: pointer;
+}
+.activity-head:disabled { cursor: default; }
+.activity-head:hover:not(:disabled) .activity-title { color: var(--fg-0); }
+.activity-title {
+  flex: 1; min-width: 0;
+  font-size: var(--fs-md); line-height: 1.45; font-weight: 450;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.activity-step.open .activity-title {
+  -webkit-line-clamp: unset;
+}
+.activity-meta {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  margin-top: 2px;
+}
+.activity-dur { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-3); }
+.activity-caret {
+  width: 13px; height: 13px; color: var(--fg-3);
+  transform: rotate(-90deg);
+  transition: transform .15s var(--ease), color .15s var(--ease);
+}
+.activity-step.open .activity-caret { transform: rotate(0deg); color: var(--fg-2); }
+
+.activity-detail {
+  margin-top: 8px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.activity-thought {
+  margin-top: 6px;
+  padding: 8px 10px; border-radius: 8px;
+  background: var(--code-bg); border: 1px solid var(--line);
+  color: var(--fg-2); font-size: var(--fs-sm); line-height: 1.55;
+  max-height: 260px; overflow-y: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-style: italic;
+}
+.activity-thought.streaming::after { content: "▍"; color: var(--fg-3); }
+
+.activity-code {
+  border-radius: 10px;
+  background: var(--code-bg);
+  border: 1px solid var(--line-strong);
+  overflow: hidden;
+}
+.activity-code.is-error {
+  border-color: color-mix(in srgb, var(--err) 45%, var(--line-strong));
+}
+.activity-code-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 8px 5px 12px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-2);
+}
+.activity-copy {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 22px; padding: 2px 7px; border-radius: 6px;
+  border: 0; background: none; color: var(--fg-2);
+  font-size: var(--fs-xs); cursor: pointer;
+}
+.activity-copy:hover { background: var(--bg-3); color: var(--fg-0); }
+.activity-copy svg { width: 12px; height: 12px; }
+.activity-code pre {
+  margin: 0; padding: 10px 12px;
+  max-height: 240px; overflow: auto;
+  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55;
+  color: var(--code-fg);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.activity-code.is-error pre { color: var(--err); }
+
 /* Pending: typing dots, or the running tool as a trace chip */
 .tool-trace {
   display: inline-flex; align-items: center; gap: 8px; max-width: 100%;

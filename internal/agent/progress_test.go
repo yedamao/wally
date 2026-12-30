@@ -105,17 +105,34 @@ func TestRunPublishesProgressBeforeTheReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for range 2 {
+	for range 3 {
 		out, err := consumeWithTimeout(b)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got = append(got, out.Content)
-		if bus.IsProgress(out) != (len(got) == 1) || out.ChatID != "1" {
-			t.Errorf("outbound %d = %+v", len(got), out)
+		switch len(got) {
+		case 1:
+			if !bus.IsProgress(out) || out.ChatID != "1" {
+				t.Errorf("outbound 1 = %+v", out)
+			}
+			if ev, ok := bus.ToolEventOf(out); !ok || ev.ID != "c1" || ev.Name != "probe" || ev.Status != "running" {
+				t.Errorf("start event = %+v, %v", ev, ok)
+			}
+		case 2:
+			if !bus.IsToolEnd(out) || out.ChatID != "1" {
+				t.Errorf("outbound 2 = %+v", out)
+			}
+			if ev, ok := bus.ToolEventOf(out); !ok || ev.ID != "c1" || ev.Name != "probe" || ev.Status != "done" {
+				t.Errorf("end event = %+v, %v", ev, ok)
+			}
+		case 3:
+			if bus.IsProgress(out) || bus.IsToolEnd(out) || out.ChatID != "1" {
+				t.Errorf("outbound 3 = %+v", out)
+			}
 		}
 	}
-	if !slices.Equal(got, []string{`probe("x")`, "done"}) {
+	if !slices.Equal(got, []string{`probe("x")`, `probe("x")`, "done"}) {
 		t.Errorf("outbound = %v", got)
 	}
 	// LoopConfig.Hooks still sees the run.
@@ -154,7 +171,7 @@ func TestRunStreamsDeltasBeforeTheReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for range 6 {
+	for range 7 {
 		out, err := consumeWithTimeout(b)
 		if err != nil {
 			t.Fatal(err)
@@ -167,13 +184,15 @@ func TestRunStreamsDeltasBeforeTheReply(t *testing.T) {
 			kind = "delta"
 		case bus.IsProgress(out):
 			kind = "progress"
+		case bus.IsToolEnd(out):
+			kind = "tool_end"
 		}
 		if out.ChatID != "1" || out.Metadata["message_thread_id"] != int64(7) {
 			t.Errorf("outbound = %+v", out)
 		}
 		got = append(got, kind+":"+out.Content)
 	}
-	want := []string{"delta:Look", "delta:ing", "progress:probe", "delta:\n\ndo", "delta:ne", "message:done"}
+	want := []string{"delta:Look", "delta:ing", "progress:probe", "tool_end:probe", "delta:\n\ndo", "delta:ne", "message:done"}
 	if !slices.Equal(got, want) {
 		t.Errorf("outbound = %q, want %q", got, want)
 	}

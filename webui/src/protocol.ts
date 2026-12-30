@@ -26,10 +26,22 @@ export interface HistoryMessage {
   content: string;
 }
 
+export interface ToolEvent {
+  id: string;
+  name: string;
+  hint: string;
+  status: "running" | "done" | "error";
+  duration_ms?: number;
+  input?: string;
+  output?: string;
+  error?: string;
+}
+
 export type ServerFrame =
   | { type: "hello"; chat_id: string }
   | { type: "history"; messages?: HistoryMessage[] | null; model?: string; provider?: string }
-  | { type: "progress"; content?: string }
+  | { type: "progress"; content?: string; tool?: ToolEvent }
+  | { type: "tool_end"; content?: string; tool?: ToolEvent }
   | { type: "delta"; content?: string }
   | { type: "thinking"; content?: string }
   | { type: "thinking_end" }

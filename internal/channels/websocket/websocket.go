@@ -120,6 +120,9 @@ const (
 	// TypeProgress carries a transient status of the running turn, such
 	// as the tool being run; the next message frame supersedes it.
 	TypeProgress = "progress"
+	// TypeToolEnd marks a tool call's completion with duration and status
+	// in Frame.Tool.
+	TypeToolEnd = "tool_end"
 	// TypeDelta carries the next piece of the reply being streamed, to
 	// append to the pieces before it; the message frame that follows
 	// holds the whole reply and replaces them.
@@ -147,6 +150,9 @@ type Frame struct {
 	Provider string  `json:"provider,omitempty"`
 	// Media lists the files attached to a message frame (see MediaRef).
 	Media []MediaRef `json:"media,omitempty"`
+	// Tool carries structured tool-call lifecycle details on progress and
+	// tool_end frames.
+	Tool *bus.ToolEvent `json:"tool,omitempty"`
 	// Messages is set on history frames only, where it is always present
 	// (an empty list for a new chat).
 	Messages []HistoryMessage `json:"messages,omitzero"`
@@ -589,6 +595,14 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 	switch {
 	case bus.IsProgress(msg):
 		frame = Frame{Type: TypeProgress, Content: msg.Content}
+		if ev, ok := bus.ToolEventOf(msg); ok {
+			frame.Tool = &ev
+		}
+	case bus.IsToolEnd(msg):
+		frame = Frame{Type: TypeToolEnd, Content: msg.Content}
+		if ev, ok := bus.ToolEventOf(msg); ok {
+			frame.Tool = &ev
+		}
 	case bus.IsDelta(msg):
 		frame = Frame{Type: TypeDelta, Content: msg.Content}
 	case bus.IsThinking(msg):

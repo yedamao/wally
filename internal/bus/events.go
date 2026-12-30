@@ -99,6 +99,40 @@ func IsProgress(msg OutboundMessage) bool {
 	return v
 }
 
+// MetaToolEnd is the Metadata key that marks an OutboundMessage as the
+// completion of a tool call (see MetaToolEvent). Channels that only show
+// whole replies drop these; see IsToolEnd and IsStreamed.
+const MetaToolEnd = "_tool_end"
+
+// IsToolEnd reports whether msg marks a completed tool call.
+func IsToolEnd(msg OutboundMessage) bool {
+	v, _ := msg.Metadata[MetaToolEnd].(bool)
+	return v
+}
+
+// MetaToolEvent is the Metadata key carrying a ToolEvent snapshot on
+// progress (start) and tool-end outbound messages.
+const MetaToolEvent = "_tool_event"
+
+// ToolEvent describes a tool call's lifecycle for rich UIs (such as the
+// WebUI collapsible tool trace).
+type ToolEvent struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Hint       string `json:"hint"`
+	Status     string `json:"status"` // "running", "done", "error"
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Input      string `json:"input,omitempty"`
+	Output     string `json:"output,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ToolEventOf returns the ToolEvent attached to msg, if any.
+func ToolEventOf(msg OutboundMessage) (ToolEvent, bool) {
+	ev, ok := msg.Metadata[MetaToolEvent].(ToolEvent)
+	return ev, ok
+}
+
 // MetaDelta is the Metadata key that marks an OutboundMessage as a piece
 // of a reply being streamed: Content is the new text only, to append to
 // what came before. The turn's final OutboundMessage still carries the
@@ -154,9 +188,9 @@ func IsSuperseded(msg OutboundMessage) bool {
 }
 
 // IsStreamed reports whether msg is a transient streamed update rather
-// than a reply: a progress update, a delta, thinking or its end, or a
-// superseded reply that only closes the stream. Channels that only send
-// whole messages drop these.
+// than a reply: a progress update, a tool completion, a delta, thinking
+// or its end, or a superseded reply that only closes the stream. Channels
+// that only send whole messages drop these.
 func IsStreamed(msg OutboundMessage) bool {
-	return IsProgress(msg) || IsDelta(msg) || IsThinking(msg) || IsThinkingEnd(msg) || IsSuperseded(msg)
+	return IsProgress(msg) || IsToolEnd(msg) || IsDelta(msg) || IsThinking(msg) || IsThinkingEnd(msg) || IsSuperseded(msg)
 }
