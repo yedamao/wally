@@ -1,10 +1,12 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
-import { uploadFile, type Upload } from "./api";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
+import { getProviderModels, uploadFile, type FallbackModel, type Upload } from "./api";
 import { fileExt, fileKindClass } from "./Attachments";
 import { clipboardFiles } from "./clipboard";
 import { Icon } from "./Icon";
 import { useT } from "./i18n";
 import { attachmentText, type MediaRef } from "./media";
+import { composerModelOptions, type ComposerModelOption } from "./models";
+import type { ModelSelection } from "./protocol";
 import { formatQuotedUserMessage, quoteSnippet } from "./quote";
 import { exactSlashCommand, matchSlashCommands, type SlashCommand } from "./slash";
 
@@ -20,6 +22,10 @@ interface Props {
   reply: string | null; // the quoted message, if replying
   onCancelReply: () => void;
   model?: string; // the default model, shown in the bar
+  provider?: string; // the default provider
+  fallbackModels?: FallbackModel[];
+  selectedModel?: ModelSelection | null; // per-chat override, or null for default
+  onSelectModel?: (next: ModelSelection | null) => void;
 }
 
 // Composer is the message box: Enter sends, Shift+Enter starts a new line.
@@ -27,7 +33,7 @@ interface Props {
 // names them by workspace path, which the agent's file tools open.
 // Replying quotes a message ahead of the text, as nanobot's webui does.
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { canSend, busy, onSend, onStop, reply, onCancelReply, model },
+  { canSend, busy, onSend, onStop, reply, onCancelReply, model, provider, fallbackModels, selectedModel, onSelectModel },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -36,9 +42,68 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const [uploadError, setUploadError] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelFilter, setModelFilter] = useState("");
+  const [catalog, setCatalog] = useState<{ id: string; label?: string }[]>([]);
+  const catalogLoadedFor = useRef<string | null>(null);
+  const modelWrapRef = useRef<HTMLDivElement>(null);
+  const modelFilterRef = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const t = useT();
+
+  const modelOptions = useMemo(
+    () => composerModelOptions({ model: model ?? "", provider, fallbacks: fallbackModels }, catalog),
+    [model, provider, fallbackModels, catalog],
+  );
+  const filteredModels = useMemo(() => {
+    const q = modelFilter.trim().toLowerCase();
+    if (!q) return modelOptions;
+    return modelOptions.filter(
+      (o) =>
+        o.model.toLowerCase().includes(q) ||
+        o.provider.toLowerCase().includes(q) ||
+        (o.label ?? "").toLowerCase().includes(q),
+    );
+  }, [modelOptions, modelFilter]);
+
+  useEffect(() => {
+    if (!modelOpen) return;
+    const prov = provider || "auto";
+    if (catalogLoadedFor.current !== prov) {
+      catalogLoadedFor.current = prov;
+      getProviderModels(prov)
+        .then((res) => setCatalog(res.models ?? []))
+        .catch(() => {});
+    }
+    requestAnimationFrame(() => modelFilterRef.current?.focus());
+    const onDown = (ev: MouseEvent) => {
+      if (modelWrapRef.current && !modelWrapRef.current.contains(ev.target as Node)) setModelOpen(false);
+    };
+    const onKey = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === "Escape") setModelOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [modelOpen, provider]);
+
+  const chooseModel = (opt: ComposerModelOption) => {
+    if (opt.group === "default") {
+      onSelectModel?.(null);
+    } else {
+      onSelectModel?.({ model: opt.model, provider: opt.provider === "auto" ? undefined : opt.provider });
+    }
+    setModelOpen(false);
+    setModelFilter("");
+    input.current?.focus();
+  };
+
+  const activeModel = selectedModel?.model || model || "";
+  const isOverridden = !!selectedModel?.model && selectedModel.model !== model;
 
   const slashMatches = slashDismissed ? [] : matchSlashCommands(text);
   const activeSlashIndex = slashMatches.length > 0 ? Math.min(slashIndex, slashMatches.length - 1) : 0;
@@ -251,11 +316,72 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           >
             <Icon name="paperclip" />
           </button>
-          {model && (
-            <a className="model-pick" href="#/models" title={t("composer.modelTitle")}>
-              <Icon name="sparkle" />
-              <span>{model}</span>
-            </a>
+          {activeModel && (
+            <div className="model-wrap" ref={modelWrapRef}>
+              <button
+                type="button"
+                className={"model-pick" + (isOverridden ? " overridden" : "")}
+                title={t("composer.modelSwitchTitle")}
+                aria-haspopup="listbox"
+                aria-expanded={modelOpen}
+                onClick={() => setModelOpen((o) => !o)}
+              >
+                <Icon name="sparkle" />
+                <span>{activeModel}</span>
+                <Icon name="chevron" className="model-caret" />
+              </button>
+              {modelOpen && (
+                <div className="model-menu" role="listbox" aria-label={t("composer.modelSwitchTitle")}>
+                  {modelOptions.length > 6 && (
+                    <div className="model-filter">
+                      <Icon name="search" />
+                      <input
+                        ref={modelFilterRef}
+                        type="search"
+                        value={modelFilter}
+                        placeholder={t("composer.modelFilter")}
+                        onChange={(ev) => setModelFilter(ev.target.value)}
+                      />
+                    </div>
+                  )}
+                  <div className="model-list">
+                    {filteredModels.map((opt) => {
+                      const active =
+                        opt.group === "default"
+                          ? !selectedModel
+                          : selectedModel?.model === opt.model &&
+                            (!selectedModel.provider || selectedModel.provider === opt.provider);
+                      return (
+                        <button
+                          key={`${opt.provider}:${opt.model}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={"model-opt" + (active ? " active" : "")}
+                          onClick={() => chooseModel(opt)}
+                        >
+                          <span className="model-opt-main">
+                            <code>{opt.model}</code>
+                            {opt.provider && opt.provider !== "auto" && (
+                              <small className="model-opt-prov">{opt.provider}</small>
+                            )}
+                          </span>
+                          {opt.group === "default" && <span className="model-badge">{t("composer.modelDefault")}</span>}
+                          {opt.group === "fallback" && <span className="model-badge">{t("composer.modelFallback")}</span>}
+                          {active && <Icon name="check" className="model-check" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="model-foot">
+                    <a href="#/models" onClick={() => setModelOpen(false)}>
+                      <Icon name="settings" />
+                      <span>{t("composer.modelManage")}</span>
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           <div className="spacer" />
           <span className="composer-hint">{t("composer.hint")}</span>

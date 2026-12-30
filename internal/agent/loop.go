@@ -52,7 +52,10 @@ type LoopConfig struct {
 	Sessions *session.Manager
 	Context  *ContextBuilder
 	// Model overrides the provider's default model when set.
-	Model         string
+	Model string
+	// ResolveProvider, when set, builds a provider for a per-session model
+	// override (session.Metadata["model"] / ["provider"]).
+	ResolveProvider func(providerName, model string) (providers.Provider, string, error)
 	MaxIterations int
 	MaxTokens     int
 	Temperature   *float64
@@ -438,6 +441,43 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 	})
 	defer turnSpan.End()
 
+	// Apply per-chat model override if sent on this message.
+	if rawModel, ok := msg.Metadata[bus.MetaModel]; ok {
+		if m, ok := rawModel.(string); ok {
+			m = strings.TrimSpace(m)
+			if m == "" {
+				delete(sess.Metadata, "model")
+				delete(sess.Metadata, "provider")
+			} else {
+				sess.Metadata["model"] = m
+				if p, _ := msg.Metadata[bus.MetaProvider].(string); strings.TrimSpace(p) != "" {
+					sess.Metadata["provider"] = strings.TrimSpace(p)
+				} else {
+					delete(sess.Metadata, "provider")
+				}
+			}
+		}
+	}
+
+	runner := l.runner
+	turnModel := l.cfg.Model
+	if overrideModel, _ := sess.Metadata["model"].(string); overrideModel != "" {
+		overrideProvider, _ := sess.Metadata["provider"].(string)
+		if l.cfg.ResolveProvider != nil {
+			p, resolvedModel, err := l.cfg.ResolveProvider(overrideProvider, overrideModel)
+			if err != nil {
+				turnSpan.RecordError(err)
+				return Reply{}, err
+			}
+			if p != nil {
+				runner = NewRunner(p)
+			}
+			turnModel = resolvedModel
+		} else {
+			turnModel = overrideModel
+		}
+	}
+
 	l.consolidate(ctx, sess, msg)
 	ctx = tools.WithTurn(ctx, tools.Turn{Channel: msg.Channel, ChatID: msg.ChatID, SessionKey: key, Metadata: msg.Metadata})
 	ctx, sent := tools.WithDeliveries(ctx)
@@ -445,10 +485,10 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 	// named in the text for the model to read with its tools.
 	content, images := providers.SplitMedia(msg.Content, msg.Media)
 	messages := l.cfg.Context.BuildMessages(sess.Summary, sess.History(l.cfg.MaxHistoryMessages), content, images, msg.Channel)
-	res, err := l.runner.Run(ctx, RunSpec{
+	res, err := runner.Run(ctx, RunSpec{
 		Messages:      l.cfg.Context.ExpandMedia(messages),
 		Tools:         l.cfg.Tools,
-		Model:         l.cfg.Model,
+		Model:         turnModel,
 		MaxIterations: l.cfg.MaxIterations,
 		MaxTokens:     l.cfg.MaxTokens,
 		Temperature:   l.cfg.Temperature,

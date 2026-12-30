@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { getStatus, listMCP, listSubagents, type ChatEntry, type MCPList, type Status, type SubagentList } from "./api";
+import { getSettings, getStatus, listMCP, listSubagents, type ChatEntry, type FallbackModel, type MCPList, type Status, type SubagentList } from "./api";
 import { getAuth, logout, onSignInRequired } from "./auth";
 import { avatarColor, avatarLetter } from "./avatar";
 import { ChatList, useChats } from "./ChatList";
@@ -185,7 +185,7 @@ function usePopover() {
 
 function ChatView({
   chats: { chats, setChats, reload },
-  chat: { transcript, conn, chatId, send, stop, switchChat },
+  chat: { transcript, conn, chatId, chatModel, setChatModel, send, stop, switchChat },
   reply,
   onReply: setReply,
   onSignOut,
@@ -199,6 +199,8 @@ function ChatView({
   const t = useT();
   const [sidebar, setSidebar] = useState<"" | "open" | "collapsed">("");
   const [model, setModel] = useState("");
+  const [provider, setProvider] = useState("");
+  const [fallbackModels, setFallbackModels] = useState<FallbackModel[]>([]);
   const [runningTasks, setRunningTasks] = useState(0);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -209,7 +211,17 @@ function ChatView({
   useEffect(() => {
     if (conn.state !== "open" && model) return;
     getStatus()
-      .then((s) => setModel(s.model))
+      .then((s) => {
+        setModel(s.model);
+        setProvider(s.provider);
+      })
+      .catch(() => {});
+    getSettings()
+      .then((v) => {
+        if (v.settings.model) setModel(v.settings.model);
+        if (v.settings.provider) setProvider(v.settings.provider);
+        setFallbackModels(v.settings.fallbackModels ?? []);
+      })
       .catch(() => {});
   }, [conn.state]);
 
@@ -441,6 +453,10 @@ function ChatView({
           reply={reply}
           onCancelReply={() => setReply(null)}
           model={model}
+          provider={provider}
+          fallbackModels={fallbackModels}
+          selectedModel={chatModel}
+          onSelectModel={setChatModel}
         />
       </main>
     </div>

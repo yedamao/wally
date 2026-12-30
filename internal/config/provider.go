@@ -155,6 +155,16 @@ func (c *Config) BuildProvider(opts ProviderOptions) (providers.Provider, Target
 	return providers.NewFallback(p, fbs), primary, nil
 }
 
+// BuildProviderFor builds a single provider for an explicit (providerName,
+// model) override, such as a per-chat model selection in the WebUI.
+func (c *Config) BuildProviderFor(providerName, model string, opts ProviderOptions) (providers.Provider, Target, error) {
+	t, err := c.Resolve(providerName, model)
+	if err != nil {
+		return nil, Target{}, fmt.Errorf("build provider for %q: %w", model, err)
+	}
+	return c.newProvider(t, opts), t, nil
+}
+
 func (c *Config) newProvider(t Target, opts ProviderOptions) providers.Provider {
 	maxTokens := c.Agents.Defaults.MaxTokens
 	var p providers.Provider

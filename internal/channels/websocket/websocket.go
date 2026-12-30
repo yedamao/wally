@@ -140,6 +140,11 @@ type Frame struct {
 	ChatID  string `json:"chat_id,omitempty"`
 	Role    string `json:"role,omitempty"`
 	Content string `json:"content,omitempty"`
+	// Model and Provider carry a per-chat model override on chat frames
+	// (client -> server; an explicit empty string clears the override) and
+	// on history frames (server -> client).
+	Model    *string `json:"model,omitempty"`
+	Provider string  `json:"provider,omitempty"`
 	// Media lists the files attached to a message frame (see MediaRef).
 	Media []MediaRef `json:"media,omitempty"`
 	// Messages is set on history frames only, where it is always present
@@ -673,7 +678,13 @@ func (c *Channel) serveWS(w http.ResponseWriter, r *http.Request) {
 	if err := writeFrame(ctx, conn, Frame{Type: TypeHello, ChatID: chatID}); err != nil {
 		return
 	}
-	if err := writeFrame(ctx, conn, Frame{Type: TypeHistory, Messages: c.history(chatID)}); err != nil {
+	histMsgs, histModel, histProvider := c.history(chatID)
+	histFrame := Frame{Type: TypeHistory, Messages: histMsgs}
+	if histModel != "" {
+		histFrame.Model = &histModel
+		histFrame.Provider = histProvider
+	}
+	if err := writeFrame(ctx, conn, histFrame); err != nil {
 		return
 	}
 	for {
@@ -687,7 +698,7 @@ func (c *Channel) serveWS(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		content, refs, problem := parseChat(data)
+		content, refs, model, provider, problem := parseChat(data)
 		var media []string
 		if problem == "" {
 			media, problem = c.mediaPaths(refs)
@@ -698,12 +709,20 @@ func (c *Channel) serveWS(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		var meta map[string]any
+		if model != nil {
+			meta = map[string]any{bus.MetaModel: *model}
+			if provider != "" {
+				meta[bus.MetaProvider] = provider
+			}
+		}
 		msg := bus.InboundMessage{
 			Channel:   Name,
 			SenderID:  SenderID,
 			ChatID:    chatID,
 			Content:   content,
 			Media:     media,
+			Metadata:  meta,
 			Timestamp: time.Now(),
 		}
 		if err := c.bus.PublishInbound(ctx, msg); err != nil {
@@ -713,16 +732,17 @@ func (c *Channel) serveWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // history returns the chat's stored user and assistant texts, oldest
-// first, capped by MaxHistoryMessages and MaxHistoryBytes. It reads the
-// whole transcript, including messages consolidation has summarized for
-// the model, since the user saw them; tool calls, tool results and system
-// messages are left out. A missing session or a failed load (which is
-// logged) yields an empty, non-nil list. Markdown images naming workspace
-// files point at the media route.
-func (c *Channel) history(chatID string) []HistoryMessage {
+// first, capped by MaxHistoryMessages and MaxHistoryBytes, plus any
+// saved per-chat model override. It reads the whole transcript,
+// including messages consolidation has summarized for the model, since
+// the user saw them; tool calls, tool results and system messages are
+// left out. A missing session or a failed load (which is logged) yields
+// an empty, non-nil list. Markdown images naming workspace files point
+// at the media route.
+func (c *Channel) history(chatID string) ([]HistoryMessage, string, string) {
 	out := []HistoryMessage{}
 	if c.sessions == nil {
-		return out
+		return out, "", ""
 	}
 	key := Name + ":" + chatID
 	sess, err := c.sessions.Load(key)
@@ -730,13 +750,15 @@ func (c *Channel) history(chatID string) []HistoryMessage {
 		if !errors.Is(err, session.ErrNotFound) {
 			c.log.Warn("websocket: load history", "session", key, "error", err)
 		}
-		return out
+		return out, "", ""
 	}
 	msgs := transcript(sess.Messages, MaxHistoryMessages, MaxHistoryBytes)
 	for i := range msgs {
 		msgs[i].Content = c.rewriteMarkdownImages(msgs[i].Content)
 	}
-	return msgs
+	model, _ := sess.Metadata["model"].(string)
+	provider, _ := sess.Metadata["provider"].(string)
+	return msgs, model, provider
 }
 
 // transcript keeps the user and assistant messages of msgs with non-empty
@@ -775,6 +797,9 @@ type ChatInfo struct {
 	Title string `json:"title"`
 	// Preview is the chat's last user or assistant text, shortened.
 	Preview string `json:"preview"`
+	// Model and Provider are the chat's per-session model override, if any.
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // serveChats answers GET /ui/chats with the stored chats as a ChatList.
@@ -952,7 +977,9 @@ func (c *Channel) chats() (ChatList, error) {
 // chatInfo summarizes a stored chat and reports whether it has user or
 // assistant text; the list leaves out chats that have none.
 func chatInfo(chatID string, sess *session.Session) (ChatInfo, bool) {
-	info := ChatInfo{ChatID: chatID, UpdatedAt: sess.UpdatedAt, Title: customTitle(sess)}
+	model, _ := sess.Metadata["model"].(string)
+	provider, _ := sess.Metadata["provider"].(string)
+	info := ChatInfo{ChatID: chatID, UpdatedAt: sess.UpdatedAt, Title: customTitle(sess), Model: model, Provider: provider}
 	msgs := transcript(sess.Messages, len(sess.Messages), math.MaxInt)
 	if len(msgs) == 0 {
 		return info, false
@@ -1004,29 +1031,37 @@ func (c *Channel) unregister(chatID string, conn *websocket.Conn) {
 // parseChat returns a client frame's chat text and attachments, or why it
 // was rejected. A frame that is not a JSON object is taken as plain text;
 // a stop frame becomes stopCommand. A chat frame needs text or media.
-func parseChat(data []byte) (content string, media []MediaRef, problem string) {
+func parseChat(data []byte) (content string, media []MediaRef, model *string, provider string, problem string) {
 	text := strings.TrimSpace(string(data))
 	if !strings.HasPrefix(text, "{") {
 		if text == "" {
-			return "", nil, "empty message"
+			return "", nil, nil, "", "empty message"
 		}
-		return text, nil, ""
+		return text, nil, nil, "", ""
 	}
 	var f Frame
 	if err := json.Unmarshal(data, &f); err != nil {
-		return "", nil, "malformed JSON frame"
+		return "", nil, nil, "", "malformed JSON frame"
 	}
 	switch f.Type {
 	case TypeChat:
 	case TypeStop:
-		return stopCommand, nil, ""
+		return stopCommand, nil, nil, "", ""
 	default:
-		return "", nil, fmt.Sprintf("unsupported frame type %q (want %q or %q)", f.Type, TypeChat, TypeStop)
+		return "", nil, nil, "", fmt.Sprintf("unsupported frame type %q (want %q or %q)", f.Type, TypeChat, TypeStop)
 	}
 	if strings.TrimSpace(f.Content) == "" && len(f.Media) == 0 {
-		return "", nil, "empty message"
+		return "", nil, nil, "", "empty message"
 	}
-	return f.Content, f.Media, ""
+	if f.Model != nil {
+		m := strings.TrimSpace(*f.Model)
+		if len(m) > 200 || strings.ContainsAny(m, " \t\r\n") {
+			return "", nil, nil, "", "invalid model name"
+		}
+		model = &m
+		provider = strings.TrimSpace(f.Provider)
+	}
+	return f.Content, f.Media, model, provider, ""
 }
 
 func writeFrame(ctx context.Context, conn *websocket.Conn, f Frame) error {
