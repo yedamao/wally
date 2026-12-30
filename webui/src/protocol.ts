@@ -28,7 +28,7 @@ export interface HistoryMessage {
 
 export type ServerFrame =
   | { type: "hello"; chat_id: string }
-  | { type: "history"; messages?: HistoryMessage[] | null }
+  | { type: "history"; messages?: HistoryMessage[] | null; model?: string; provider?: string }
   | { type: "progress"; content?: string }
   | { type: "delta"; content?: string }
   | { type: "thinking"; content?: string }
@@ -36,13 +36,35 @@ export type ServerFrame =
   | { type: "message"; role?: string; content?: string; media?: unknown }
   | { type: "error"; content?: string };
 
-export type ClientFrame = { type: "chat"; content: string; media?: MediaRef[] } | { type: "stop" };
+export interface ModelSelection {
+  model: string;
+  provider?: string;
+}
 
-// chatFrame returns the chat frame for text and its attachments, sending
-// only the fields the gateway reads and leaving out an empty media list.
-export function chatFrame(content: string, media?: MediaRef[]): ClientFrame {
-  if (!media?.length) return { type: "chat", content };
-  return { type: "chat", content, media: media.map(({ url, name, kind }) => ({ url, name, kind })) };
+export type ClientFrame =
+  | { type: "chat"; content: string; media?: MediaRef[]; model?: string; provider?: string }
+  | { type: "stop" };
+
+// chatFrame returns the chat frame for text, its attachments, and an optional
+// per-chat model override (null explicitly resets the session override to the
+// default model; undefined leaves it unchanged).
+export function chatFrame(content: string, media?: MediaRef[], modelOverride?: ModelSelection | null): ClientFrame {
+  const frame: { type: "chat"; content: string; media?: MediaRef[]; model?: string; provider?: string } = {
+    type: "chat",
+    content,
+  };
+  if (media?.length) {
+    frame.media = media.map(({ url, name, kind }) => ({ url, name, kind }));
+  }
+  if (modelOverride === null) {
+    frame.model = "";
+  } else if (modelOverride && modelOverride.model.trim() !== "") {
+    frame.model = modelOverride.model.trim();
+    if (modelOverride.provider && modelOverride.provider !== "auto") {
+      frame.provider = modelOverride.provider;
+    }
+  }
+  return frame;
 }
 
 // parseFrame returns the frame in data, or null when it is not a JSON

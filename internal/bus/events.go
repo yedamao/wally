@@ -77,6 +77,15 @@ func WithButtonsText(content string, rows [][]string) string {
 	return content + "\n\n" + t
 }
 
+// MetaModel and MetaProvider are optional InboundMessage.Metadata keys
+// carrying a per-chat model override (e.g. from the WebUI composer).
+// When MetaModel is present and empty (""), it clears any saved override
+// on the session so the chat returns to agents.defaults.model.
+const (
+	MetaModel    = "_model"
+	MetaProvider = "_provider"
+)
+
 // MetaProgress is the Metadata key that marks an OutboundMessage as a
 // progress update (a short status such as the tool being run) rather than
 // a chat message. Channels that cannot show a transient status must

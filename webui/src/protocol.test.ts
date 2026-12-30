@@ -24,4 +24,20 @@ test("chatFrame", () => {
       { url: "/ui/media/uploads/b.pdf", name: "b.pdf", kind: "file" },
     ],
   });
+  assert.deepEqual(chatFrame("hi", undefined, { model: "deepseek-reasoner", provider: "deepseek" }), {
+    type: "chat",
+    content: "hi",
+    model: "deepseek-reasoner",
+    provider: "deepseek",
+  });
+  assert.deepEqual(chatFrame("hi", undefined, { model: "claude-sonnet", provider: "auto" }), {
+    type: "chat",
+    content: "hi",
+    model: "claude-sonnet",
+  });
+  assert.deepEqual(chatFrame("hi", undefined, null), {
+    type: "chat",
+    content: "hi",
+    model: "",
+  });
 });

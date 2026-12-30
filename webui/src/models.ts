@@ -119,3 +119,39 @@ export function catalogNote(c: Catalog | undefined, t: Translator = enT): string
   if (m.source === "provider") return t("models.catalog.provider", { n, provider: m.provider });
   return m.message || t("models.catalog.builtin");
 }
+
+export interface ComposerModelOption {
+  model: string;
+  provider: string;
+  label?: string;
+  group: "default" | "fallback" | "catalog";
+}
+
+/** composerModelOptions builds the deduplicated list of models shown in
+ * the chat composer's inline switcher: default first, then configured
+ * fallbacks, then any provider catalog suggestions. */
+export function composerModelOptions(
+  primary: { model: string; provider?: string; fallbacks?: FallbackModel[] | null },
+  catalog: { id: string; label?: string }[] = [],
+): ComposerModelOption[] {
+  const out: ComposerModelOption[] = [];
+  const seen = new Set<string>();
+  const add = (opt: ComposerModelOption) => {
+    const model = opt.model.trim();
+    if (!model) return;
+    const provider = opt.provider || "auto";
+    const key = `${provider}\0${model}`;
+    if (seen.has(key) || (provider === (primary.provider || "auto") && seen.has(`auto\0${model}`))) return;
+    seen.add(key);
+    out.push({ ...opt, model, provider });
+  };
+  const defProv = primary.provider || "auto";
+  add({ model: primary.model, provider: defProv, group: "default" });
+  for (const fb of primary.fallbacks ?? []) {
+    add({ model: fb.model, provider: fb.provider || "auto", group: "fallback" });
+  }
+  for (const m of catalog) {
+    add({ model: m.id, provider: defProv, label: m.label, group: "catalog" });
+  }
+  return out;
+}

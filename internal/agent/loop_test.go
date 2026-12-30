@@ -572,3 +572,64 @@ func summarize(msgs []providers.Message) []string {
 	}
 	return out
 }
+
+func TestPerChatModelOverride(t *testing.T) {
+	var seenModels []string
+	defaultProv := &scripted{steps: []step{
+		func(_ context.Context, req providers.ChatRequest) (*providers.ChatResponse, error) {
+			seenModels = append(seenModels, "default:"+req.Model)
+			return &providers.ChatResponse{Content: "ok-default", FinishReason: providers.FinishStop}, nil
+		},
+	}}
+	overrideProv := &scripted{steps: []step{
+		func(_ context.Context, req providers.ChatRequest) (*providers.ChatResponse, error) {
+			seenModels = append(seenModels, "override:"+req.Model)
+			return &providers.ChatResponse{Content: "ok-1", FinishReason: providers.FinishStop}, nil
+		},
+		func(_ context.Context, req providers.ChatRequest) (*providers.ChatResponse, error) {
+			seenModels = append(seenModels, "override:"+req.Model)
+			return &providers.ChatResponse{Content: "ok-2", FinishReason: providers.FinishStop}, nil
+		},
+	}}
+	l, sessions, _ := newTestLoop(t, defaultProv, nil, nil)
+	l.cfg.Model = "base-model"
+	l.cfg.ResolveProvider = func(prov, model string) (providers.Provider, string, error) {
+		if prov != "deepseek" || model != "deepseek-reasoner" {
+			t.Errorf("ResolveProvider(%q, %q)", prov, model)
+		}
+		return overrideProv, model, nil
+	}
+
+	// 1. Set override via message metadata.
+	if _, err := l.Process(context.Background(), bus.InboundMessage{
+		Channel: "websocket", ChatID: "c1", Content: "first",
+		Metadata: map[string]any{bus.MetaModel: "deepseek-reasoner", bus.MetaProvider: "deepseek"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 2. Subsequent turn without metadata keeps the saved override.
+	if _, err := l.Process(context.Background(), bus.InboundMessage{
+		Channel: "websocket", ChatID: "c1", Content: "second",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := sessions.Load("websocket:c1")
+	if sess.Metadata["model"] != "deepseek-reasoner" || sess.Metadata["provider"] != "deepseek" {
+		t.Fatalf("saved metadata = %v", sess.Metadata)
+	}
+	// 3. Explicit empty MetaModel clears the override and returns to default.
+	if _, err := l.Process(context.Background(), bus.InboundMessage{
+		Channel: "websocket", ChatID: "c1", Content: "third",
+		Metadata: map[string]any{bus.MetaModel: ""},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ = sessions.Load("websocket:c1")
+	if _, ok := sess.Metadata["model"]; ok {
+		t.Fatalf("model override was not cleared: %v", sess.Metadata)
+	}
+	want := []string{"override:deepseek-reasoner", "override:deepseek-reasoner", "default:base-model"}
+	if !slices.Equal(seenModels, want) {
+		t.Errorf("seenModels = %v, want %v", seenModels, want)
+	}
+}

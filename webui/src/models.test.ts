@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProviderModels, Settings } from "./api.ts";
-import { catalogListId, catalogNote, catalogOptions, checkModels, diffModels, draftProviders, maxFallbacks, modelsDraft, moveItem } from "./models.ts";
+import { catalogListId, catalogNote, catalogOptions, checkModels, composerModelOptions, diffModels, draftProviders, maxFallbacks, modelsDraft, moveItem } from "./models.ts";
 
 const saved: Settings = {
   model: "claude-x",
@@ -107,4 +107,23 @@ test("catalog suggestions and notes", () => {
   assert.equal(catalogNote({ state: "ok", models: { ...curated, models: null, message: undefined } }), "No model list for this provider. Type a model ID.");
   assert.equal(catalogListId("open/router x"), "models-catalog-open_router_x");
   assert.equal(catalogListId(""), "models-catalog-auto");
+});
+
+test("composerModelOptions orders default, fallbacks, and catalog without duplicates", () => {
+  const opts = composerModelOptions(
+    {
+      model: "claude-sonnet-4-6",
+      provider: "anthropic",
+      fallbacks: [
+        { provider: "deepseek", model: "deepseek-reasoner" },
+        { provider: "anthropic", model: "claude-sonnet-4-6" },
+      ],
+    },
+    [{ id: "claude-sonnet-4-6" }, { id: "claude-opus-4-6", label: "Opus" }],
+  );
+  assert.deepEqual(opts, [
+    { model: "claude-sonnet-4-6", provider: "anthropic", group: "default" },
+    { model: "deepseek-reasoner", provider: "deepseek", group: "fallback" },
+    { model: "claude-opus-4-6", provider: "anthropic", label: "Opus", group: "catalog" },
+  ]);
 });

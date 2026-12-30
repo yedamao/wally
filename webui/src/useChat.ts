@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { checkSignedIn } from "./auth";
 import { mediaRefs, type MediaRef } from "./media";
-import { chatFrame, parseFrame, socketURL, storeChatId, storedChatId, type ClientFrame } from "./protocol";
+import { chatFrame, parseFrame, socketURL, storeChatId, storedChatId, type ClientFrame, type ModelSelection } from "./protocol";
 import { emptyTranscript, reduce } from "./transcript";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -19,6 +19,10 @@ export function useChat(onSaved: () => void) {
   const [transcript, dispatch] = useReducer(reduce, emptyTranscript);
   const [conn, setConn] = useState<Connection>({ state: "connecting", retryIn: 0 });
   const [chatId, setChatId] = useState<string | null>(storedChatId);
+  const [chatModel, setChatModelState] = useState<ModelSelection | null>(null);
+  const modelDirtyRef = useRef(false);
+  const chatModelRef = useRef<ModelSelection | null>(null);
+  chatModelRef.current = chatModel;
   // Bumped to drop the socket and connect again (switching chats).
   const [generation, setGeneration] = useState(0);
   const ws = useRef<WebSocket | null>(null);
@@ -48,6 +52,12 @@ export function useChat(onSaved: () => void) {
             break;
           case "history":
             dispatch({ type: "history", messages: frame.messages ?? [] });
+            if (frame.model) {
+              setChatModelState({ model: frame.model, provider: frame.provider || undefined });
+            } else if (!modelDirtyRef.current) {
+              setChatModelState(null);
+            }
+            modelDirtyRef.current = false;
             // Sending is enabled only now, so nothing typed meanwhile is
             // wiped by the replaced list.
             setConn({ state: "open", retryIn: 0 });
@@ -102,6 +112,12 @@ export function useChat(onSaved: () => void) {
     return true;
   }, []);
 
+  const setChatModel = useCallback((next: ModelSelection | null) => {
+    setChatModelState(next);
+    chatModelRef.current = next;
+    modelDirtyRef.current = true;
+  }, []);
+
   // send sends a chat message with its attached media, which the bubble
   // shows and the model receives (images as image parts); "/stop" stops
   // the running turn instead (only the stopped turn is answered). It
@@ -109,7 +125,9 @@ export function useChat(onSaved: () => void) {
   const send = useCallback(
     (text: string, media?: MediaRef[]): boolean => {
       if (text.toLowerCase() === "/stop" && !media?.length) return sendFrame({ type: "stop" });
-      if (!sendFrame(chatFrame(text, media))) return false;
+      const override = chatModelRef.current !== null ? chatModelRef.current : modelDirtyRef.current ? null : undefined;
+      if (!sendFrame(chatFrame(text, media, override))) return false;
+      modelDirtyRef.current = false;
       dispatch({ type: "sent", content: text, media });
       return true;
     },
@@ -128,6 +146,9 @@ export function useChat(onSaved: () => void) {
       if (id && id === storedChatId() && ws.current?.readyState === WebSocket.OPEN) return;
       storeChatId(id);
       setChatId(id);
+      setChatModelState(null);
+      chatModelRef.current = null;
+      modelDirtyRef.current = false;
       // Clearing now avoids showing the old chat while connecting.
       dispatch({ type: "history", messages: [] });
       setGeneration((g) => g + 1);
@@ -135,5 +156,5 @@ export function useChat(onSaved: () => void) {
     [],
   );
 
-  return { transcript, conn, chatId, send, stop, switchChat };
+  return { transcript, conn, chatId, chatModel, setChatModel, send, stop, switchChat };
 }

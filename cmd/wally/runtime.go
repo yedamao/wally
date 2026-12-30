@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yedamao/wally/internal/agent"
@@ -426,9 +427,42 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		return nil, err
 	}
 	rt.skills = skills.NewManager(ws.Root, d.DisabledSkills)
+	var resolveProvider func(providerName, model string) (providers.Provider, string, error)
+	if a.newProvider == nil {
+		var pOpts config.ProviderOptions
+		if s.tracer != nil {
+			pOpts.Wrap = func(p providers.Provider, t config.Target) providers.Provider {
+				return langfuse.WrapProvider(s.tracer, p, t.Model, cfg.Agents.Defaults.MaxTokens)
+			}
+		}
+		var cacheMu sync.Mutex
+		type cached struct {
+			p     providers.Provider
+			model string
+		}
+		cache := map[string]cached{}
+		resolveProvider = func(providerName, model string) (providers.Provider, string, error) {
+			key := providerName + "\x00" + model
+			cacheMu.Lock()
+			if hit, ok := cache[key]; ok {
+				cacheMu.Unlock()
+				return hit.p, hit.model, nil
+			}
+			cacheMu.Unlock()
+			p, target, err := cfg.BuildProviderFor(providerName, model, pOpts)
+			if err != nil {
+				return nil, "", err
+			}
+			cacheMu.Lock()
+			cache[key] = cached{p: p, model: target.Model}
+			cacheMu.Unlock()
+			return p, target.Model, nil
+		}
+	}
 	loop, err := agent.NewLoop(agent.LoopConfig{
 		Bus:                opts.bus,
 		Provider:           provider,
+		ResolveProvider:    resolveProvider,
 		Tools:              reg,
 		Sessions:           sessions,
 		Context:            agent.NewContextBuilder(ws.Root).WithAllowedPaths(ws.AllowedPaths).WithSkills(rt.skills.Summary),
