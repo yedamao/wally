@@ -1,14 +1,25 @@
 import type { MediaRef } from "./media";
 import type { HistoryMessage } from "./protocol";
 
+export interface ToolStep {
+  id: string;
+  name: string;
+  hint: string;
+  status: "running" | "done" | "error";
+  durationMs?: number;
+  error?: string;
+}
+
 export interface Message {
   id: number;
-  // "thinking" is the model's streamed reasoning for a turn: shown apart
-  // from the reply and never stored, so history does not bring it back.
-  kind: "user" | "assistant" | "thinking" | "error";
+  // "thinking" is the model's streamed reasoning for a turn, and "tools"
+  // is its structured tool-call trace: both are shown apart from the reply
+  // and never stored, so history does not bring them back.
+  kind: "user" | "assistant" | "thinking" | "tools" | "error";
   content: string;
-  streaming?: boolean; // the live bubble deltas (or thinking) append to
+  streaming?: boolean; // the live bubble deltas (or thinking/tools) append to
   media?: MediaRef[]; // files shown under the bubble
+  tools?: ToolStep[]; // structured tool steps for kind === "tools"
 }
 
 // Transcript is what the page shows of the current chat.
@@ -17,15 +28,17 @@ export interface Transcript {
   waiting: number; // messages sent and not answered yet
   live: number | null; // id of the streaming bubble, until its message frame
   thinking: number | null; // id of the turn's thinking, until its message frame
+  tools: number | null; // id of the turn's tool-trace panel, until its message frame
   progress: string | null; // the running turn's status, such as its tool
-  pendingHidden: boolean; // the pending bubble hides while text or thinking streams
+  pendingHidden: boolean; // the pending bubble hides while text, thinking, or tools stream
   nextId: number;
 }
 
 export type Action =
   | { type: "history"; messages: HistoryMessage[] }
   | { type: "sent"; content: string; media?: MediaRef[] }
-  | { type: "progress"; content: string }
+  | { type: "progress"; content: string; tool?: ToolStep }
+  | { type: "tool_end"; content: string; tool?: ToolStep }
   | { type: "delta"; content: string }
   | { type: "thinking"; content: string }
   | { type: "thinking_end" }
@@ -38,14 +51,35 @@ export const emptyTranscript: Transcript = {
   waiting: 0,
   live: null,
   thinking: null,
+  tools: null,
   progress: null,
   pendingHidden: false,
   nextId: 1,
 };
 
-// settle stops every streaming bubble, the thinking included.
+// settle stops every streaming bubble, including thinking and tool panels.
 function settle(messages: Message[]): Message[] {
-  return messages.map((m) => (m.streaming ? { ...m, streaming: false } : m));
+  return messages.map((m) => {
+    if (m.kind === "tools" && m.tools) {
+      const hasRunning = m.tools.some((s) => s.status === "running");
+      if (!m.streaming && !hasRunning) return m;
+      return {
+        ...m,
+        streaming: false,
+        tools: hasRunning ? m.tools.map((s) => (s.status === "running" ? { ...s, status: "done" } : s)) : m.tools,
+      };
+    }
+    return m.streaming ? { ...m, streaming: false } : m;
+  });
+}
+
+function upsertToolStep(steps: ToolStep[], step: ToolStep): ToolStep[] {
+  const idx =
+    step.id !== ""
+      ? steps.findIndex((s) => s.id === step.id)
+      : steps.findIndex((s) => s.status === "running" && s.name === step.name && s.hint === step.hint);
+  if (idx === -1) return [...steps, step];
+  return steps.map((s, i) => (i === idx ? { ...s, ...step } : s));
 }
 
 function push(t: Transcript, m: Omit<Message, "id">): Transcript {
@@ -74,9 +108,49 @@ export function reduce(t: Transcript, a: Action): Transcript {
         ...push(t, { kind: "user", content: a.content, media: a.media?.length ? a.media : undefined }),
         waiting: t.waiting + 1,
       };
-    case "progress":
-      // Progress is never stored: the next message or history clears it.
-      return { ...t, waiting: due(t), progress: a.content, pendingHidden: false };
+    case "progress": {
+      if (!a.tool) {
+        // Plain progress without structured tool details keeps the pending chip.
+        return { ...t, waiting: due(t), progress: a.content, pendingHidden: false };
+      }
+      const step: ToolStep = { ...a.tool, status: "running" };
+      const base = { ...t, waiting: due(t), progress: a.content, pendingHidden: true };
+      if (t.tools === null) {
+        const next = push(base, { kind: "tools", content: "", streaming: true, tools: [step] });
+        return { ...next, tools: t.nextId };
+      }
+      return {
+        ...base,
+        messages: t.messages.map((m) =>
+          m.id === t.tools ? { ...m, streaming: true, tools: upsertToolStep(m.tools ?? [], step) } : m,
+        ),
+      };
+    }
+    case "tool_end": {
+      if (!a.tool) return t;
+      const step: ToolStep = { ...a.tool };
+      if (t.tools === null) {
+        const next = push(
+          { ...t, waiting: due(t), progress: null, pendingHidden: false },
+          { kind: "tools", content: "", streaming: false, tools: [step] },
+        );
+        return { ...next, tools: t.nextId };
+      }
+      let stillRunning = false;
+      const messages = t.messages.map((m) => {
+        if (m.id !== t.tools) return m;
+        const nextSteps = upsertToolStep(m.tools ?? [], step);
+        stillRunning = nextSteps.some((s) => s.status === "running");
+        return { ...m, streaming: stillRunning, tools: nextSteps };
+      });
+      return {
+        ...t,
+        waiting: due(t),
+        messages,
+        progress: stillRunning ? t.progress : null,
+        pendingHidden: stillRunning,
+      };
+    }
     case "delta": {
       const base = { ...t, waiting: due(t), pendingHidden: true };
       if (t.live === null) {
@@ -128,6 +202,7 @@ export function reduce(t: Transcript, a: Action): Transcript {
         ...next,
         live: null,
         thinking: null,
+        tools: null,
         waiting: Math.max(0, t.waiting - 1),
         progress: null,
         pendingHidden: false,
@@ -143,6 +218,7 @@ export function reduce(t: Transcript, a: Action): Transcript {
         waiting: 0,
         live: null,
         thinking: null,
+        tools: null,
         progress: null,
         pendingHidden: false,
       };

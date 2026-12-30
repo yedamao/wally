@@ -611,6 +611,53 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 .thinking .thinking-text { padding: 0 12px 10px 30px; max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-style: italic; }
 .thinking.streaming .thinking-text::after { content: "▍"; color: var(--fg-3); }
 
+/* Collapsible structured tool-call trace */
+.tool-panel {
+  display: inline-block; max-width: 100%;
+  font-size: var(--fs-sm); color: var(--fg-2);
+  border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line);
+  overflow: hidden;
+}
+.tool-panel[open] { display: block; }
+.tool-panel.has-error { border-color: color-mix(in srgb, var(--err) 35%, var(--line)); }
+.tool-panel summary {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px 6px 9px;
+  cursor: pointer; user-select: none; list-style: none;
+}
+.tool-panel summary::-webkit-details-marker { display: none; }
+.tool-panel summary:hover { color: var(--fg-1); }
+.tool-summary-ico { width: 14px; height: 14px; flex: none; color: var(--ok); }
+.tool-panel.has-error .tool-summary-ico { color: var(--err); }
+.tool-summary-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.tool-summary-dur { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-3); flex: none; }
+.tool-chevron { width: 14px; height: 14px; flex: none; color: var(--fg-3); margin-left: auto; transition: transform .15s var(--ease); }
+.tool-panel[open] .tool-chevron { transform: rotate(180deg); }
+.tool-list {
+  list-style: none; margin: 0; padding: 4px 10px 8px;
+  border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.tool-step { display: flex; flex-direction: column; gap: 3px; }
+.tool-step-row { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.tool-step-ico { width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none; }
+.tool-step-ico svg { width: 13px; height: 13px; }
+.tool-step.done .tool-step-ico { color: var(--ok); }
+.tool-step.error .tool-step-ico { color: var(--err); }
+.tool-step-hint {
+  flex: 1; min-width: 0;
+  font-family: var(--font-mono); font-size: 12px; color: var(--fg-1);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tool-step-dur { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-3); flex: none; }
+.tool-step-err {
+  margin-left: 22px;
+  padding: 4px 8px; border-radius: 6px;
+  background: var(--err-soft); color: var(--err);
+  font-family: var(--font-mono); font-size: var(--fs-xs);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
 /* Pending: typing dots, or the running tool as a trace chip */
 .tool-trace {
   display: inline-flex; align-items: center; gap: 8px; max-width: 100%;

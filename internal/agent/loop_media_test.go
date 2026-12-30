@@ -90,7 +90,7 @@ func TestMessageToolSupersedesTheReply(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bus.IsProgress(out) && !bus.IsDelta(out) && !bus.IsThinking(out) && !bus.IsThinkingEnd(out) {
+			if !bus.IsProgress(out) && !bus.IsToolEnd(out) && !bus.IsDelta(out) && !bus.IsThinking(out) && !bus.IsThinkingEnd(out) {
 				return out
 			}
 		}

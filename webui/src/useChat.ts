@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { checkSignedIn } from "./auth";
 import { mediaRefs, type MediaRef } from "./media";
-import { chatFrame, parseFrame, socketURL, storeChatId, storedChatId, type ClientFrame, type ModelSelection } from "./protocol";
-import { emptyTranscript, reduce } from "./transcript";
+import { chatFrame, parseFrame, socketURL, storeChatId, storedChatId, type ClientFrame, type ModelSelection, type ToolEvent } from "./protocol";
+import { emptyTranscript, reduce, type ToolStep } from "./transcript";
+
+function toToolStep(ev?: ToolEvent): ToolStep | undefined {
+  if (!ev) return undefined;
+  return {
+    id: ev.id,
+    name: ev.name,
+    hint: ev.hint,
+    status: ev.status,
+    durationMs: ev.duration_ms,
+    error: ev.error,
+  };
+}
 
 export type ConnState = "connecting" | "open" | "closed";
 
@@ -64,7 +76,10 @@ export function useChat(onSaved: () => void) {
             savedRef.current();
             break;
           case "progress":
-            dispatch({ type: "progress", content: frame.content ?? "" });
+            dispatch({ type: "progress", content: frame.content ?? "", tool: toToolStep(frame.tool) });
+            break;
+          case "tool_end":
+            dispatch({ type: "tool_end", content: frame.content ?? "", tool: toToolStep(frame.tool) });
             break;
           case "delta":
             dispatch({ type: "delta", content: frame.content ?? "" });

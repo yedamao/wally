@@ -136,3 +136,68 @@ test("disconnect settles thinking", () => {
   assert.equal(t.thinking, null);
   assert.ok(!t.messages.some((m) => m.streaming));
 });
+
+test("structured tool calls collect into one collapsible trace per turn", () => {
+  let t = run(
+    { type: "sent", content: "check repo" },
+    {
+      type: "progress",
+      content: "read README.md",
+      tool: { id: "c1", name: "read_file", hint: "read README.md", status: "running" },
+    },
+    {
+      type: "progress",
+      content: "grep \"TODO\"",
+      tool: { id: "c2", name: "search_files", hint: "grep \"TODO\"", status: "running" },
+    },
+  );
+  assert.equal(t.pendingHidden, true);
+  assert.equal(t.messages.length, 2);
+  assert.equal(t.messages[1].kind, "tools");
+  assert.equal(t.messages[1].streaming, true);
+  assert.equal(t.messages[1].tools?.length, 2);
+
+  // Finishing one tool keeps the panel streaming while the second still runs.
+  t = reduce(t, {
+    type: "tool_end",
+    content: "read README.md",
+    tool: { id: "c1", name: "read_file", hint: "read README.md", status: "done", durationMs: 35 },
+  });
+  assert.equal(t.messages[1].streaming, true);
+  assert.equal(t.pendingHidden, true);
+
+  // Finishing the second tool (with error) collapses the panel and restores pending dots.
+  t = reduce(t, {
+    type: "tool_end",
+    content: "grep \"TODO\"",
+    tool: { id: "c2", name: "search_files", hint: "grep \"TODO\"", status: "error", durationMs: 120, error: "Error: no access" },
+  });
+  assert.equal(t.messages[1].streaming, false);
+  assert.equal(t.pendingHidden, false);
+  assert.deepEqual(t.messages[1].tools, [
+    { id: "c1", name: "read_file", hint: "read README.md", status: "done", durationMs: 35 },
+    { id: "c2", name: "search_files", hint: "grep \"TODO\"", status: "error", durationMs: 120, error: "Error: no access" },
+  ]);
+
+  // Final reply leaves the trace panel above it and resets t.tools for the next turn.
+  t = reduce(t, { type: "message", content: "All checked." });
+  assert.equal(t.tools, null);
+  assert.deepEqual(shown(t), [
+    ["user", "check repo", false],
+    ["tools", "", false],
+    ["assistant", "All checked.", false],
+  ]);
+
+  // Disconnect settles any still-running tool step.
+  const d = run(
+    {
+      type: "progress",
+      content: "$ go test",
+      tool: { id: "c3", name: "exec", hint: "$ go test", status: "running" },
+    },
+    { type: "disconnected" },
+  );
+  assert.equal(d.tools, null);
+  assert.equal(d.messages[0].streaming, false);
+  assert.equal(d.messages[0].tools?.[0].status, "done");
+});

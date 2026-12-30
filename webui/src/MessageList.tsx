@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Attachments } from "./Attachments";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 import { parseUserAttachments } from "./media";
 import { parseQuotedUserMessage } from "./quote";
-import type { Message, Transcript } from "./transcript";
+import type { Message, ToolStep, Transcript } from "./transcript";
 import type { ConnState } from "./useChat";
 import { useT } from "./i18n";
 
@@ -21,6 +21,85 @@ function Thinking({ message }: { message: Message }) {
         {live ? t("messages.thinking") : t("messages.thought")}
       </summary>
       <div className="thinking-text">{message.content}</div>
+    </details>
+  );
+}
+
+function formatToolDuration(ms?: number): string {
+  if (ms === undefined || ms <= 0) return "";
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
+}
+
+// ToolTrace shows a turn's structured tool calls in a collapsible panel
+// that opens while tools are actively running and collapses once finished.
+function ToolTrace({ message }: { message: Message }) {
+  const t = useT();
+  const steps: ToolStep[] = message.tools ?? [];
+  const live = !!message.streaming;
+  const [open, setOpen] = useState(live);
+  useEffect(() => {
+    setOpen(live);
+  }, [live]);
+
+  if (steps.length === 0) return null;
+  const running = steps.filter((s) => s.status === "running");
+  const failed = steps.filter((s) => s.status === "error").length;
+  const totalMs = steps.reduce((sum, s) => sum + (s.durationMs ?? 0), 0);
+  const totalDur = formatToolDuration(totalMs);
+
+  let label: string;
+  if (live && running.length > 0) {
+    label = t("messages.toolRunning", { hint: running[running.length - 1].hint });
+  } else if (failed > 0) {
+    label =
+      failed === 1
+        ? t("messages.toolsFailedOne")
+        : t("messages.toolsFailedMany", { count: failed });
+  } else {
+    label =
+      steps.length === 1
+        ? t("messages.toolsUsedOne")
+        : t("messages.toolsUsedMany", { count: steps.length });
+  }
+
+  return (
+    <details
+      className={"tool-panel" + (live ? " streaming" : "") + (failed > 0 ? " has-error" : "")}
+      open={open}
+      onToggle={(ev) => setOpen(ev.currentTarget.open)}
+    >
+      <summary>
+        {live ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <Icon name={failed > 0 ? "alert" : "check"} className="tool-summary-ico" />
+        )}
+        <span className="tool-summary-label">{label}</span>
+        {!live && totalDur && <span className="tool-summary-dur">{totalDur}</span>}
+        <Icon name="chevron" className="tool-chevron" />
+      </summary>
+      <ul className="tool-list">
+        {steps.map((s, idx) => {
+          const dur = formatToolDuration(s.durationMs);
+          return (
+            <li key={s.id || `${s.name}-${idx}`} className={"tool-step " + s.status}>
+              <div className="tool-step-row">
+                <span className="tool-step-ico" aria-hidden="true">
+                  {s.status === "running" ? (
+                    <span className="spinner" />
+                  ) : (
+                    <Icon name={s.status === "error" ? "alert" : "check"} />
+                  )}
+                </span>
+                <code className="tool-step-hint">{s.hint}</code>
+                {dur && <span className="tool-step-dur">{dur}</span>}
+              </div>
+              {s.error && <div className="tool-step-err">{s.error}</div>}
+            </li>
+          );
+        })}
+      </ul>
     </details>
   );
 }
@@ -176,6 +255,12 @@ export function MessageList({
               <div key={m.id} className="msg assistant thinking-row">
                 <div className="body">
                   <Thinking message={m} />
+                </div>
+              </div>
+            ) : m.kind === "tools" ? (
+              <div key={m.id} className="msg assistant thinking-row">
+                <div className="body">
+                  <ToolTrace message={m} />
                 </div>
               </div>
             ) : (

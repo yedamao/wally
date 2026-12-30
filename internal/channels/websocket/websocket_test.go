@@ -168,6 +168,32 @@ func TestProgressFrames(t *testing.T) {
 	if err := h.ch.Send(testCtx(t), bus.OutboundMessage{Channel: Name, ChatID: "nobody", Content: "x", Metadata: progress}); err != nil {
 		t.Errorf("Send(progress) to unknown chat = %v", err)
 	}
+
+	// Structured ToolEvent on progress and tool_end frames.
+	startEv := bus.ToolEvent{ID: "c1", Name: "read_file", Hint: "read notes.md", Status: "running"}
+	if err := h.ch.Send(testCtx(t), bus.OutboundMessage{
+		Channel:  Name,
+		ChatID:   chatID,
+		Content:  startEv.Hint,
+		Metadata: map[string]any{bus.MetaProgress: true, bus.MetaToolEvent: startEv},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if f := readFrame(t, conn); f.Type != TypeProgress || f.Tool == nil || *f.Tool != startEv {
+		t.Errorf("structured progress frame = %+v", f)
+	}
+	endEv := bus.ToolEvent{ID: "c1", Name: "read_file", Hint: "read notes.md", Status: "done", DurationMS: 42}
+	if err := h.ch.Send(testCtx(t), bus.OutboundMessage{
+		Channel:  Name,
+		ChatID:   chatID,
+		Content:  endEv.Hint,
+		Metadata: map[string]any{bus.MetaToolEnd: true, bus.MetaToolEvent: endEv},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if f := readFrame(t, conn); f.Type != TypeToolEnd || f.Tool == nil || *f.Tool != endEv {
+		t.Errorf("tool_end frame = %+v", f)
+	}
 }
 
 func TestDeltaFrames(t *testing.T) {
