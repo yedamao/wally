@@ -122,6 +122,8 @@ type ToolEvent struct {
 	Hint       string `json:"hint"`
 	Status     string `json:"status"` // "running", "done", "error"
 	DurationMS int64  `json:"duration_ms,omitempty"`
+	Input      string `json:"input,omitempty"`
+	Output     string `json:"output,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 

@@ -166,11 +166,12 @@ func (h *progressHooks) OnToolStart(ctx context.Context, call providers.ToolCall
 		Name:   call.Name,
 		Hint:   hint,
 		Status: "running",
+		Input:  toolInputPreview(call),
 	})
 }
 
-// OnToolEnd publishes the completed tool call with its duration and
-// error summary (if any). Safe for concurrent use.
+// OnToolEnd publishes the completed tool call with its duration, output
+// preview, and error summary (if any). Safe for concurrent use.
 func (h *progressHooks) OnToolEnd(ctx context.Context, call providers.ToolCall, result tools.Result) {
 	hint := ToolHint(call)
 	var durMS int64
@@ -188,12 +189,47 @@ func (h *progressHooks) OnToolEnd(ctx context.Context, call providers.ToolCall, 
 		Hint:       hint,
 		Status:     "done",
 		DurationMS: durMS,
+		Output:     shortenBlock(result.Content, 2400),
 	}
 	if result.IsError {
 		ev.Status = "error"
 		ev.Error = toolErrorSummary(result.Content)
 	}
 	h.publishTool(ctx, bus.MetaToolEnd, hint, ev)
+}
+
+func toolInputPreview(call providers.ToolCall) string {
+	if len(call.Arguments) == 0 {
+		return ""
+	}
+	if call.Name == "exec" {
+		var args struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(call.Arguments, &args) == nil && strings.TrimSpace(args.Command) != "" {
+			return shortenBlock(strings.TrimSpace(args.Command), 2000)
+		}
+	}
+	var obj any
+	if json.Unmarshal(call.Arguments, &obj) == nil {
+		if pretty, err := json.MarshalIndent(obj, "", "  "); err == nil {
+			s := string(pretty)
+			if s == "{}" || s == "null" {
+				return ""
+			}
+			return shortenBlock(s, 2000)
+		}
+	}
+	return shortenBlock(strings.TrimSpace(string(call.Arguments)), 2000)
+}
+
+func shortenBlock(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return strings.TrimRight(string(r[:maxRunes-1]), " \t\n") + "…"
 }
 
 func toolErrorSummary(out string) string {

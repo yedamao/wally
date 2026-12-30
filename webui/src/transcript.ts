@@ -7,6 +7,8 @@ export interface ToolStep {
   hint: string;
   status: "running" | "done" | "error";
   durationMs?: number;
+  input?: string;
+  output?: string;
   error?: string;
 }
 
@@ -79,7 +81,13 @@ function upsertToolStep(steps: ToolStep[], step: ToolStep): ToolStep[] {
       ? steps.findIndex((s) => s.id === step.id)
       : steps.findIndex((s) => s.status === "running" && s.name === step.name && s.hint === step.hint);
   if (idx === -1) return [...steps, step];
-  return steps.map((s, i) => (i === idx ? { ...s, ...step } : s));
+  return steps.map((s, i) => {
+    if (i !== idx) return s;
+    const merged: ToolStep = { ...s, ...step };
+    if (merged.input === undefined && s.input !== undefined) merged.input = s.input;
+    if (merged.output === undefined && s.output !== undefined) merged.output = s.output;
+    return merged;
+  });
 }
 
 function push(t: Transcript, m: Omit<Message, "id">): Transcript {

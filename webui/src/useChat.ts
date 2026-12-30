@@ -12,6 +12,8 @@ function toToolStep(ev?: ToolEvent): ToolStep | undefined {
     hint: ev.hint,
     status: ev.status,
     durationMs: ev.duration_ms,
+    input: ev.input,
+    output: ev.output,
     error: ev.error,
   };
 }

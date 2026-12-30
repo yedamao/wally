@@ -32,6 +32,8 @@ export interface ToolEvent {
   hint: string;
   status: "running" | "done" | "error";
   duration_ms?: number;
+  input?: string;
+  output?: string;
   error?: string;
 }
 
