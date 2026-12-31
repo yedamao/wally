@@ -154,6 +154,9 @@ type Frame struct {
 	// Tool carries structured tool-call lifecycle details on progress and
 	// tool_end frames.
 	Tool *bus.ToolEvent `json:"tool,omitempty"`
+	// Context carries the session's estimated context fullness and token
+	// totals on history and message frames.
+	Context *bus.ContextUsage `json:"context,omitempty"`
 	// Messages is set on history frames only, where it is always present
 	// (an empty list for a new chat).
 	Messages []HistoryMessage `json:"messages,omitzero"`
@@ -298,9 +301,18 @@ type Status struct {
 	Workspace string `json:"workspace"`
 	// Channels lists the configured channels by name.
 	Channels        []ChannelStatus `json:"channels"`
-	APIEnabled      bool            `json:"api_enabled"`
-	LangfuseEnabled bool            `json:"langfuse_enabled,omitempty"`
-	Tools           ToolStatus      `json:"tools"`
+	APIEnabled      bool          `json:"api_enabled"`
+	LangfuseEnabled bool          `json:"langfuse_enabled,omitempty"`
+	Tools           ToolStatus    `json:"tools"`
+	Usage           *UsageSummary `json:"usage,omitempty"`
+}
+
+// UsageSummary reports cumulative token usage since the gateway started.
+type UsageSummary struct {
+	Turns         int64 `json:"turns"`
+	InputTokens   int64 `json:"input_tokens"`
+	OutputTokens  int64 `json:"output_tokens"`
+	ContextWindow int   `json:"context_window,omitempty"`
 }
 
 // ChannelStatus is one configured channel in a Status.
@@ -614,6 +626,9 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 	default:
 		content := c.rewriteMarkdownImages(bus.WithButtonsText(msg.Content, msg.Buttons))
 		frame = Frame{Type: TypeMessage, Role: "assistant", Content: content, Media: c.mediaRefs(msg.Media)}
+		if u, ok := bus.ContextUsageOf(msg); ok {
+			frame.Context = &u
+		}
 	}
 	conns := c.connsFor(msg.ChatID)
 	if len(conns) == 0 {
@@ -694,8 +709,8 @@ func (c *Channel) serveWS(w http.ResponseWriter, r *http.Request) {
 	if err := writeFrame(ctx, conn, Frame{Type: TypeHello, ChatID: chatID}); err != nil {
 		return
 	}
-	histMsgs, histModel, histProvider := c.history(chatID)
-	histFrame := Frame{Type: TypeHistory, Messages: histMsgs}
+	histMsgs, histModel, histProvider, histCtx := c.history(chatID)
+	histFrame := Frame{Type: TypeHistory, Messages: histMsgs, Context: histCtx}
 	if histModel != "" {
 		histFrame.Model = &histModel
 		histFrame.Provider = histProvider
@@ -755,10 +770,10 @@ func (c *Channel) serveWS(w http.ResponseWriter, r *http.Request) {
 // left out. A missing session or a failed load (which is logged) yields
 // an empty, non-nil list. Markdown images naming workspace files point
 // at the media route.
-func (c *Channel) history(chatID string) ([]HistoryMessage, string, string) {
+func (c *Channel) history(chatID string) ([]HistoryMessage, string, string, *bus.ContextUsage) {
 	out := []HistoryMessage{}
 	if c.sessions == nil {
-		return out, "", ""
+		return out, "", "", nil
 	}
 	key := Name + ":" + chatID
 	sess, err := c.sessions.Load(key)
@@ -766,7 +781,7 @@ func (c *Channel) history(chatID string) ([]HistoryMessage, string, string) {
 		if !errors.Is(err, session.ErrNotFound) {
 			c.log.Warn("websocket: load history", "session", key, "error", err)
 		}
-		return out, "", ""
+		return out, "", "", nil
 	}
 	msgs := transcript(sess.Messages, MaxHistoryMessages, MaxHistoryBytes)
 	for i := range msgs {
@@ -774,7 +789,36 @@ func (c *Channel) history(chatID string) ([]HistoryMessage, string, string) {
 	}
 	model, _ := sess.Metadata["model"].(string)
 	provider, _ := sess.Metadata["provider"].(string)
-	return msgs, model, provider
+	var ctxUsage *bus.ContextUsage
+	var ctxWindow int
+	if c.status != nil {
+		if st := c.status(); st.Usage != nil {
+			ctxWindow = st.Usage.ContextWindow
+		}
+	}
+	if ctxWindow > 0 || len(sess.Messages) > 0 {
+		ctxUsage = &bus.ContextUsage{
+			ContextTokens: memory.EstimateTokens(sess.Summary) + memory.EstimateMessages(sess.History(0)),
+			ContextWindow: ctxWindow,
+			InputTokens:   metaInt64(sess.Metadata, "usage_input"),
+			OutputTokens:  metaInt64(sess.Metadata, "usage_output"),
+			Turns:         metaInt64(sess.Metadata, "usage_turns"),
+		}
+	}
+	return msgs, model, provider, ctxUsage
+}
+
+func metaInt64(m map[string]any, key string) int64 {
+	switch v := m[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
 }
 
 // transcript keeps the user and assistant messages of msgs with non-empty

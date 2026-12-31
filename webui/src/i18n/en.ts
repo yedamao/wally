@@ -92,6 +92,7 @@ export const en = {
     dropFiles: "Drop files to attach",
     commandsLabel: "Slash commands",
     skillBadge: "skill",
+    contextTooltip: "Context ~{used} / {window} ({pct}%) · Session {input} in / {output} out · Click to /compact",
     commands: {
       new: "Start a fresh conversation",
       compact: "Summarize conversation into memory",
@@ -185,6 +186,15 @@ export const en = {
     blurb: "Runtime health and inbound channels. Tool controls are under Tools → Built-in.",
     runtimeTitle: "Runtime",
     runtimeHelp: "Identity of this gateway process — read-only.",
+    usageTitle: "Token usage",
+    usageHelp: "Cumulative tokens across all turns since this gateway started.",
+    usageRows: {
+      turns: "Turns",
+      input: "Input tokens",
+      output: "Output tokens",
+      total: "Total tokens",
+      contextWindow: "Context window",
+    },
     channelsHelp: "Enable or disable inbound surfaces. Websocket powers this WebUI.",
     channelsUp: " / {total} up",
     channelSettings: "Channels",

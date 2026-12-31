@@ -141,7 +141,15 @@ func (a *app) gateway(ctx context.Context, args []string) (err error) {
 		}
 		return mgr.Running()
 	}
-	status := webStatus(rt.cfg, time.Now(), running)
+	status := webStatus(rt.cfg, time.Now(), running, func() *websocket.UsageSummary {
+		u := rt.loop.UsageStats()
+		return &websocket.UsageSummary{
+			Turns:         u.Turns,
+			InputTokens:   u.InputTokens,
+			OutputTokens:  u.OutputTokens,
+			ContextWindow: rt.cfg.Agents.Defaults.ContextWindowTokens,
+		}
+	})
 	settings := newWebSettings(rt.configPath, rt.cfg, a.getenv)
 	rt.skills.SetPersist(settings.saveDisabledSkills)
 	mcpStore := newWebMCP(settings, rt.cfg.Tools.MCPServers, rt.mcp.Status, a.getenv, a.probeMCP)

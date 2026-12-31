@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { checkSignedIn } from "./auth";
 import { mediaRefs, type MediaRef } from "./media";
-import { chatFrame, parseFrame, socketURL, storeChatId, storedChatId, type ClientFrame, type ModelSelection, type ToolEvent } from "./protocol";
+import { chatFrame, parseFrame, socketURL, storeChatId, storedChatId, type ClientFrame, type ContextUsage, type ModelSelection, type ToolEvent } from "./protocol";
 import { emptyTranscript, reduce, type ToolStep } from "./transcript";
 
 function toToolStep(ev?: ToolEvent): ToolStep | undefined {
@@ -34,6 +34,7 @@ export function useChat(onSaved: () => void) {
   const [conn, setConn] = useState<Connection>({ state: "connecting", retryIn: 0 });
   const [chatId, setChatId] = useState<string | null>(storedChatId);
   const [chatModel, setChatModelState] = useState<ModelSelection | null>(null);
+  const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null);
   const modelDirtyRef = useRef(false);
   const chatModelRef = useRef<ModelSelection | null>(null);
   chatModelRef.current = chatModel;
@@ -66,6 +67,7 @@ export function useChat(onSaved: () => void) {
             break;
           case "history":
             dispatch({ type: "history", messages: frame.messages ?? [] });
+            setContextUsage(frame.context ?? null);
             if (frame.model) {
               setChatModelState({ model: frame.model, provider: frame.provider || undefined });
             } else if (!modelDirtyRef.current) {
@@ -94,6 +96,7 @@ export function useChat(onSaved: () => void) {
             break;
           case "message":
             dispatch({ type: "message", content: frame.content ?? "", media: mediaRefs(frame.media) });
+            if (frame.context) setContextUsage(frame.context);
             savedRef.current(); // the turn is saved before its reply is sent
             break;
           case "error":
@@ -164,6 +167,7 @@ export function useChat(onSaved: () => void) {
       storeChatId(id);
       setChatId(id);
       setChatModelState(null);
+      setContextUsage(null);
       chatModelRef.current = null;
       modelDirtyRef.current = false;
       // Clearing now avoids showing the old chat while connecting.
@@ -173,5 +177,5 @@ export function useChat(onSaved: () => void) {
     [],
   );
 
-  return { transcript, conn, chatId, chatModel, setChatModel, send, stop, switchChat };
+  return { transcript, conn, chatId, chatModel, setChatModel, contextUsage, send, stop, switchChat };
 }

@@ -94,6 +94,7 @@ export const zhCN: Messages = {
     dropFiles: "松开即可添加附件",
     commandsLabel: "快捷命令",
     skillBadge: "技能",
+    contextTooltip: "上下文约 {used} / {window}（{pct}%）· 本会话输入 {input} / 输出 {output} · 点击填入 /compact",
     commands: {
       new: "开启新会话（清空当前历史）",
       compact: "将当前对话压缩归档到记忆",
@@ -187,6 +188,15 @@ export const zhCN: Messages = {
     blurb: "运行状态和入站聊天平台。工具控制项现位于“工具 → 内置”。",
     runtimeTitle: "运行时",
     runtimeHelp: "此网关进程的只读身份信息。",
+    usageTitle: "Token 用量",
+    usageHelp: "自网关本次启动以来所有对话轮次的累计用量。",
+    usageRows: {
+      turns: "对话轮次",
+      input: "输入 Token",
+      output: "输出 Token",
+      total: "总 Token",
+      contextWindow: "上下文窗口",
+    },
     channelsHelp: "启用或停用入站渠道。此 WebUI 依赖 websocket。",
     channelsUp: " / {total} 个运行中",
     channelSettings: "聊天平台",

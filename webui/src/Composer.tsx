@@ -6,9 +6,10 @@ import { Icon } from "./Icon";
 import { useT } from "./i18n";
 import { attachmentText, type MediaRef } from "./media";
 import { composerModelOptions, type ComposerModelOption } from "./models";
-import type { ModelSelection } from "./protocol";
+import type { ContextUsage, ModelSelection } from "./protocol";
 import { formatQuotedUserMessage, quoteSnippet } from "./quote";
 import { exactSlashCommand, matchSlashCommands, type SlashItem, type SlashSkill } from "./slash";
+import { contextPercent, contextTone, formatTokens } from "./usage";
 
 export interface ComposerHandle {
   attachFiles: (files: File[]) => void;
@@ -26,6 +27,7 @@ interface Props {
   fallbackModels?: FallbackModel[];
   selectedModel?: ModelSelection | null; // per-chat override, or null for default
   onSelectModel?: (next: ModelSelection | null) => void;
+  contextUsage?: ContextUsage | null;
   skills?: readonly SlashSkill[];
 }
 
@@ -34,7 +36,7 @@ interface Props {
 // names them by workspace path, which the agent's file tools open.
 // Replying quotes a message ahead of the text, as nanobot's webui does.
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { canSend, busy, onSend, onStop, reply, onCancelReply, model, provider, fallbackModels, selectedModel, onSelectModel, skills },
+  { canSend, busy, onSend, onStop, reply, onCancelReply, model, provider, fallbackModels, selectedModel, onSelectModel, contextUsage, skills },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -105,6 +107,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
   const activeModel = selectedModel?.model || model || "";
   const isOverridden = !!selectedModel?.model && selectedModel.model !== model;
+  const ctxPct =
+    contextUsage && contextUsage.context_window > 0 && contextUsage.context_tokens > 0
+      ? contextPercent(contextUsage.context_tokens, contextUsage.context_window)
+      : null;
+  const ctxTone = ctxPct !== null ? contextTone(ctxPct) : "normal";
+  const ctxTitle =
+    ctxPct !== null && contextUsage
+      ? t("composer.contextTooltip", {
+          used: formatTokens(contextUsage.context_tokens),
+          window: formatTokens(contextUsage.context_window),
+          pct: ctxPct,
+          input: formatTokens(contextUsage.input_tokens ?? 0),
+          output: formatTokens(contextUsage.output_tokens ?? 0),
+        })
+      : "";
 
   const slashMatches = useMemo(
     () => (slashDismissed ? [] : matchSlashCommands(text, skills)),
@@ -388,6 +405,22 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                 </div>
               )}
             </div>
+          )}
+          {ctxPct !== null && (
+            <button
+              type="button"
+              className={"ctx-meter " + ctxTone}
+              title={ctxTitle}
+              aria-label={ctxTitle}
+              onClick={() => {
+                setText("/compact");
+                setSlashDismissed(true);
+                input.current?.focus();
+              }}
+            >
+              <progress className="ctx-bar" value={ctxPct} max={100} />
+              <span>{ctxPct}%</span>
+            </button>
           )}
           <div className="spacer" />
           <span className="composer-hint">{t("composer.hint")}</span>

@@ -38,15 +38,23 @@ export interface ToolEvent {
   error?: string;
 }
 
+export interface ContextUsage {
+  context_tokens: number;
+  context_window: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  turns?: number;
+}
+
 export type ServerFrame =
   | { type: "hello"; chat_id: string }
-  | { type: "history"; messages?: HistoryMessage[] | null; model?: string; provider?: string }
+  | { type: "history"; messages?: HistoryMessage[] | null; model?: string; provider?: string; context?: ContextUsage }
   | { type: "progress"; content?: string; tool?: ToolEvent }
   | { type: "tool_end"; content?: string; tool?: ToolEvent }
   | { type: "delta"; content?: string }
   | { type: "thinking"; content?: string }
   | { type: "thinking_end" }
-  | { type: "message"; role?: string; content?: string; media?: unknown }
+  | { type: "message"; role?: string; content?: string; media?: unknown; context?: ContextUsage }
   | { type: "error"; content?: string };
 
 export interface ModelSelection {

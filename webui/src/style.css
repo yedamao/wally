@@ -1095,6 +1095,29 @@ select option { background: var(--bg-2); color: var(--fg-0); }
 }
 .model-foot a:hover { background: var(--bg-3); color: var(--fg-0); text-decoration: none; }
 .model-foot a svg { width: 14px; height: 14px; }
+
+.ctx-meter {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; min-height: 0; padding: 0 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: none;
+  font-family: var(--font-mono); font-size: 11px; color: var(--fg-2);
+  cursor: pointer; flex: none;
+}
+.ctx-meter:hover { background: var(--bg-3); color: var(--fg-0); }
+.ctx-meter.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.ctx-meter.high { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
+.ctx-bar {
+  width: 28px; height: 5px;
+  appearance: none; border: 0; border-radius: 999px; overflow: hidden;
+  background: var(--bg-3);
+}
+.ctx-bar::-webkit-progress-bar { background: var(--bg-3); border-radius: 999px; }
+.ctx-bar::-webkit-progress-value { background: var(--accent-hi); border-radius: 999px; }
+.ctx-bar::-moz-progress-bar { background: var(--accent-hi); border-radius: 999px; }
+.ctx-meter.warn .ctx-bar::-webkit-progress-value { background: var(--warn); }
+.ctx-meter.warn .ctx-bar::-moz-progress-bar { background: var(--warn); }
+.ctx-meter.high .ctx-bar::-webkit-progress-value { background: var(--err); }
+.ctx-meter.high .ctx-bar::-moz-progress-bar { background: var(--err); }
 .composer-hint { font-size: var(--fs-xs); color: var(--fg-3); margin-right: 8px; white-space: nowrap; }
 .send {
   width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 12px; border: 0;

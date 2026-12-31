@@ -6,6 +6,7 @@ import { RestartButton, RestartGateway } from "./RestartGateway";
 import { duration, pendingText, savedText } from "./settings";
 import { useT } from "./i18n";
 import { SettingsCard } from "./SettingsCard";
+import { formatTokens } from "./usage";
 
 type Note = { kind: "" | "ok" | "error"; text: string };
 
@@ -30,6 +31,15 @@ function Stats({ status, error }: { status: Status | null; error: string }) {
       {status.go && <div className="form-row"><span className="lbl">{t("status.rows.runtime")}</span><div className="ctl"><span className="badge mono">{status.go}</span></div></div>}
       <div className="form-row"><span className="lbl">{t("status.rows.channels")}</span><div className="ctl wrap">{channels.length === 0 ? t("common.none") : channels.map((channel) => <span key={channel.name} className={"badge" + (channel.running ? " ok" : channel.enabled ? " warn" : "")}>{channel.running && <span className="dot ok" />}{t("status.channelState", { name: channel.name, state: t(channel.running ? "common.running" : channel.enabled ? "common.enabledNotRunning" : "common.disabled") })}</span>)}</div></div>
     </SettingsCard>
+    {status.usage && (
+      <SettingsCard icon="activity" title={t("status.usageTitle")} help={t("status.usageHelp")}>
+        <div className="form-row"><span className="lbl">{t("status.usageRows.turns")}</span><div className="ctl"><span className="badge mono">{status.usage.turns}</span></div></div>
+        <div className="form-row"><span className="lbl">{t("status.usageRows.input")}</span><div className="ctl"><span className="badge mono">{formatTokens(status.usage.input_tokens)}</span></div></div>
+        <div className="form-row"><span className="lbl">{t("status.usageRows.output")}</span><div className="ctl"><span className="badge mono">{formatTokens(status.usage.output_tokens)}</span></div></div>
+        <div className="form-row"><span className="lbl">{t("status.usageRows.total")}</span><div className="ctl"><span className="badge mono">{formatTokens(status.usage.input_tokens + status.usage.output_tokens)}</span></div></div>
+        {status.usage.context_window ? <div className="form-row"><span className="lbl">{t("status.usageRows.contextWindow")}</span><div className="ctl"><span className="badge mono">{formatTokens(status.usage.context_window)}</span></div></div> : null}
+      </SettingsCard>
+    )}
   </>;
 }
 

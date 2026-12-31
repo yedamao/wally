@@ -633,3 +633,32 @@ func TestPerChatModelOverride(t *testing.T) {
 		t.Errorf("seenModels = %v, want %v", seenModels, want)
 	}
 }
+
+func TestLoopUsageStatsAndContextUsage(t *testing.T) {
+	p := &scripted{steps: []step{
+		func(_ context.Context, _ providers.ChatRequest) (*providers.ChatResponse, error) {
+			return &providers.ChatResponse{
+				Content:      "hello world",
+				FinishReason: providers.FinishStop,
+				Usage:        providers.Usage{InputTokens: 120, OutputTokens: 30},
+			}, nil
+		},
+	}}
+	l, _, _ := newTestLoop(t, p, nil, nil)
+	l.cfg.ContextWindowTokens = 128_000
+
+	r, err := l.Process(context.Background(), bus.InboundMessage{Channel: "websocket", ChatID: "u1", Content: "hi there"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ContextUsage == nil {
+		t.Fatal("expected ContextUsage on reply")
+	}
+	if r.ContextUsage.ContextWindow != 128_000 || r.ContextUsage.ContextTokens <= 0 || r.ContextUsage.InputTokens != 120 || r.ContextUsage.OutputTokens != 30 || r.ContextUsage.Turns != 1 {
+		t.Errorf("ContextUsage = %+v", r.ContextUsage)
+	}
+	stats := l.UsageStats()
+	if stats.Turns != 1 || stats.InputTokens != 120 || stats.OutputTokens != 30 {
+		t.Errorf("UsageStats = %+v", stats)
+	}
+}

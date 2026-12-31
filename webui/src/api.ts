@@ -60,6 +60,13 @@ export async function uploadFile(file: File): Promise<Upload> {
   return resp.json();
 }
 
+export interface UsageSummary {
+  turns: number;
+  input_tokens: number;
+  output_tokens: number;
+  context_window?: number;
+}
+
 // GET /ui/status is what the gateway runs with now.
 export interface Status {
   version: string;
@@ -72,6 +79,7 @@ export interface Status {
   channels: { name: string; enabled: boolean; running: boolean }[] | null;
   api_enabled: boolean;
   tools: { exec: boolean; web_fetch: boolean; browser: boolean };
+  usage?: UsageSummary;
 }
 
 export async function getStatus(): Promise<Status> {

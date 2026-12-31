@@ -258,7 +258,7 @@ func TestHistoryRewritesImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, _ := ch.history("c1")
+	got, _, _, _ := ch.history("c1")
 	if len(got) != 2 || got[0].Content != "look ![u](/ui/media/out/chart.png)" || got[1].Content != "ok ![a](/ui/media/notes.txt)" {
 		t.Errorf("history = %+v", got)
 	}
