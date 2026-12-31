@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { getSettings, getStatus, listMCP, listSubagents, type ChatEntry, type FallbackModel, type MCPList, type Status, type SubagentList } from "./api";
+import { getSettings, getStatus, listMCP, listSkills, listSubagents, type ChatEntry, type FallbackModel, type MCPList, type Skill, type Status, type SubagentList } from "./api";
 import { getAuth, logout, onSignInRequired } from "./auth";
 import { avatarColor, avatarLetter } from "./avatar";
 import { ChatList, useChats } from "./ChatList";
@@ -201,6 +201,7 @@ function ChatView({
   const [model, setModel] = useState("");
   const [provider, setProvider] = useState("");
   const [fallbackModels, setFallbackModels] = useState<FallbackModel[]>([]);
+  const [skills, setSkills] = useState<Skill[]>([]);
   const [runningTasks, setRunningTasks] = useState(0);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -222,6 +223,9 @@ function ChatView({
         if (v.settings.provider) setProvider(v.settings.provider);
         setFallbackModels(v.settings.fallbackModels ?? []);
       })
+      .catch(() => {});
+    listSkills()
+      .then((res) => setSkills(res.skills ?? []))
       .catch(() => {});
   }, [conn.state]);
 
@@ -457,6 +461,7 @@ function ChatView({
           fallbackModels={fallbackModels}
           selectedModel={chatModel}
           onSelectModel={setChatModel}
+          skills={skills}
         />
       </main>
     </div>

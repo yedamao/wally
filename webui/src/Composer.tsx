@@ -8,7 +8,7 @@ import { attachmentText, type MediaRef } from "./media";
 import { composerModelOptions, type ComposerModelOption } from "./models";
 import type { ModelSelection } from "./protocol";
 import { formatQuotedUserMessage, quoteSnippet } from "./quote";
-import { exactSlashCommand, matchSlashCommands, type SlashCommand } from "./slash";
+import { exactSlashCommand, matchSlashCommands, type SlashItem, type SlashSkill } from "./slash";
 
 export interface ComposerHandle {
   attachFiles: (files: File[]) => void;
@@ -26,6 +26,7 @@ interface Props {
   fallbackModels?: FallbackModel[];
   selectedModel?: ModelSelection | null; // per-chat override, or null for default
   onSelectModel?: (next: ModelSelection | null) => void;
+  skills?: readonly SlashSkill[];
 }
 
 // Composer is the message box: Enter sends, Shift+Enter starts a new line.
@@ -33,7 +34,7 @@ interface Props {
 // names them by workspace path, which the agent's file tools open.
 // Replying quotes a message ahead of the text, as nanobot's webui does.
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { canSend, busy, onSend, onStop, reply, onCancelReply, model, provider, fallbackModels, selectedModel, onSelectModel },
+  { canSend, busy, onSend, onStop, reply, onCancelReply, model, provider, fallbackModels, selectedModel, onSelectModel, skills },
   ref,
 ) {
   const [text, setText] = useState("");
@@ -105,7 +106,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const activeModel = selectedModel?.model || model || "";
   const isOverridden = !!selectedModel?.model && selectedModel.model !== model;
 
-  const slashMatches = slashDismissed ? [] : matchSlashCommands(text);
+  const slashMatches = useMemo(
+    () => (slashDismissed ? [] : matchSlashCommands(text, skills)),
+    [slashDismissed, text, skills],
+  );
   const activeSlashIndex = slashMatches.length > 0 ? Math.min(slashIndex, slashMatches.length - 1) : 0;
 
   // Grow with the text, up to the CSS max-height. (Setting style through
@@ -138,11 +142,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
   const send = () => sendText(text);
 
-  const pickSlash = (cmd: SlashCommand) => {
-    if (canSend && attached.length === 0 && uploading === 0) {
-      sendText(cmd.name);
+  const pickSlash = (item: SlashItem) => {
+    if (item.kind === "command" && canSend && attached.length === 0 && uploading === 0) {
+      sendText(item.name);
     } else {
-      setText(cmd.name);
+      setText(item.kind === "skill" ? item.name + " " : item.name);
       setSlashDismissed(true);
     }
     input.current?.focus();
@@ -167,7 +171,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       }
       if (ev.key === "Tab") {
         ev.preventDefault();
-        setText(slashMatches[activeSlashIndex].name);
+        const picked = slashMatches[activeSlashIndex];
+        setText(picked.kind === "skill" ? picked.name + " " : picked.name);
         setSlashDismissed(true);
         return;
       }
@@ -182,7 +187,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         // highlight would clear the session, so Enter runs a command only
         // when the text is already that command. Otherwise send what was typed.
         const exact = exactSlashCommand(text);
-        if (exact) pickSlash(exact);
+        if (exact) pickSlash({ kind: "command", ...exact });
         else send();
         return;
       }
@@ -228,20 +233,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     <div className="composer-wrap">
       {slashMatches.length > 0 && (
         <div className="slash-menu" role="listbox" aria-label={t("composer.commandsLabel")}>
-          {slashMatches.map((cmd, idx) => (
+          {slashMatches.map((item, idx) => (
             <button
-              key={cmd.name}
+              key={item.name}
               type="button"
               role="option"
               aria-selected={idx === activeSlashIndex}
               className={"slash-item" + (idx === activeSlashIndex ? " active" : "")}
               onMouseDown={(ev) => {
                 ev.preventDefault();
-                pickSlash(cmd);
+                pickSlash(item);
               }}
             >
-              <code>{cmd.name}</code>
-              <span>{t(cmd.descKey)}</span>
+              <code>{item.name}</code>
+              <span className="slash-desc">{item.kind === "command" ? t(item.descKey) : item.description}</span>
+              {item.kind === "skill" && <span className="slash-badge">{t("composer.skillBadge")}</span>}
             </button>
           ))}
         </div>

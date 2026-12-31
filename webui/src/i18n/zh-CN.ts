@@ -93,6 +93,7 @@ export const zhCN: Messages = {
     cancelReply: "取消回复",
     dropFiles: "松开即可添加附件",
     commandsLabel: "快捷命令",
+    skillBadge: "技能",
     commands: {
       new: "开启新会话（清空当前历史）",
       compact: "将当前对话压缩归档到记忆",
