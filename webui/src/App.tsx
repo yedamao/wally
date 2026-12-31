@@ -185,7 +185,7 @@ function usePopover() {
 
 function ChatView({
   chats: { chats, setChats, reload },
-  chat: { transcript, conn, chatId, chatModel, setChatModel, send, stop, switchChat },
+  chat: { transcript, conn, chatId, chatModel, setChatModel, contextUsage, send, stop, switchChat },
   reply,
   onReply: setReply,
   onSignOut,
@@ -461,6 +461,7 @@ function ChatView({
           fallbackModels={fallbackModels}
           selectedModel={chatModel}
           onSelectModel={setChatModel}
+          contextUsage={contextUsage}
           skills={skills}
         />
       </main>

@@ -64,6 +64,9 @@ type LoopConfig struct {
 	// cap is reached, so the cap only drops messages when consolidation
 	// fails.
 	MaxHistoryMessages int
+	// ContextWindowTokens is the configured model context window size, used
+	// to report context fullness to the WebUI.
+	ContextWindowTokens int
 	// Consolidator summarizes old history when the next prompt would be
 	// too large, and serves /compact. Nil disables both. Its MaxMessages
 	// should match MaxHistoryMessages.
@@ -100,6 +103,63 @@ type Loop struct {
 	workers map[string]*worker
 	// cancels holds the cancel func of each session's turn in flight.
 	cancels map[string]context.CancelFunc
+
+	usageMu     sync.Mutex
+	usageTurns  int64
+	usageInput  int64
+	usageOutput int64
+}
+
+// UsageStats summarizes token usage accumulated by a Loop since startup.
+type UsageStats struct {
+	Turns        int64
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// UsageStats returns cumulative token usage recorded since this Loop started.
+func (l *Loop) UsageStats() UsageStats {
+	l.usageMu.Lock()
+	defer l.usageMu.Unlock()
+	return UsageStats{
+		Turns:        l.usageTurns,
+		InputTokens:  l.usageInput,
+		OutputTokens: l.usageOutput,
+	}
+}
+
+func (l *Loop) recordUsage(u providers.Usage) {
+	l.usageMu.Lock()
+	l.usageTurns++
+	l.usageInput += int64(u.InputTokens)
+	l.usageOutput += int64(u.OutputTokens)
+	l.usageMu.Unlock()
+}
+
+func metaInt64(m map[string]any, key string) int64 {
+	switch v := m[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
+}
+
+func (l *Loop) contextUsage(sess *session.Session) *bus.ContextUsage {
+	if sess == nil {
+		return nil
+	}
+	return &bus.ContextUsage{
+		ContextTokens: memory.EstimateTokens(sess.Summary) + memory.EstimateMessages(sess.History(l.cfg.MaxHistoryMessages)),
+		ContextWindow: l.cfg.ContextWindowTokens,
+		InputTokens:   metaInt64(sess.Metadata, "usage_input"),
+		OutputTokens:  metaInt64(sess.Metadata, "usage_output"),
+		Turns:         metaInt64(sess.Metadata, "usage_turns"),
+	}
 }
 
 type worker struct {
@@ -128,6 +188,9 @@ type Reply struct {
 	// Usage sums the tokens of the turn's model requests. It is zero for
 	// the built-in commands.
 	Usage providers.Usage
+	// ContextUsage is the session's post-turn context estimate and
+	// cumulative token totals, when available.
+	ContextUsage *bus.ContextUsage
 	// Delivered reports that a tool (the message tool) already sent a
 	// message to the turn's own chat, so the reply need not be.
 	Delivered bool
@@ -358,6 +421,12 @@ func (l *Loop) handle(ctx context.Context, j job) {
 		content = fmt.Sprintf(errorReplyText, err)
 	}
 	out := bus.OutboundMessage{Channel: j.msg.Channel, ChatID: j.msg.ChatID, Content: content, Metadata: maps.Clone(j.msg.Metadata)}
+	if err == nil && r.ContextUsage != nil {
+		if out.Metadata == nil {
+			out.Metadata = map[string]any{}
+		}
+		out.Metadata[bus.MetaContextUsage] = *r.ContextUsage
+	}
 	if err == nil && r.Delivered {
 		// The message tool already answered this chat: chat apps drop
 		// the reply, the WebUI uses it to settle the streamed text.
@@ -505,6 +574,10 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 	// run added, but not the system prompt or the replayed history.
 	sess.Append(messages[len(messages)-1])
 	sess.Append(res.NewMessages()...)
+	l.recordUsage(res.Usage)
+	sess.Metadata["usage_turns"] = metaInt64(sess.Metadata, "usage_turns") + 1
+	sess.Metadata["usage_input"] = metaInt64(sess.Metadata, "usage_input") + int64(res.Usage.InputTokens)
+	sess.Metadata["usage_output"] = metaInt64(sess.Metadata, "usage_output") + int64(res.Usage.OutputTokens)
 	if err := l.cfg.Sessions.Save(sess); err != nil {
 		// The reply is still valid; the next turn retries the save.
 		l.log.Error("save session", "session", key, "error", err)
@@ -516,7 +589,7 @@ func (l *Loop) turn(ctx context.Context, msg bus.InboundMessage, progress Hooks)
 	turnSpan.SetMetadata("delivered", delivered)
 	l.log.Debug("agent turn done", "session", key, "iterations", res.Iterations, "stop", res.StopReason,
 		"input_tokens", res.Usage.InputTokens, "output_tokens", res.Usage.OutputTokens)
-	return Reply{Content: res.FinalContent, Usage: res.Usage, Delivered: delivered}, nil
+	return Reply{Content: res.FinalContent, Usage: res.Usage, ContextUsage: l.contextUsage(sess), Delivered: delivered}, nil
 }
 
 // consolidate summarizes the oldest unconsolidated messages of sess when

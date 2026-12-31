@@ -133,6 +133,26 @@ func ToolEventOf(msg OutboundMessage) (ToolEvent, bool) {
 	return ev, ok
 }
 
+// MetaContextUsage is the Metadata key carrying a ContextUsage snapshot on
+// a turn's final reply so the WebUI can update its context window meter.
+const MetaContextUsage = "_context_usage"
+
+// ContextUsage reports a chat session's estimated context fullness and
+// cumulative token totals.
+type ContextUsage struct {
+	ContextTokens int   `json:"context_tokens"`
+	ContextWindow int   `json:"context_window"`
+	InputTokens   int64 `json:"input_tokens,omitempty"`
+	OutputTokens  int64 `json:"output_tokens,omitempty"`
+	Turns         int64 `json:"turns,omitempty"`
+}
+
+// ContextUsageOf returns the ContextUsage attached to msg, if any.
+func ContextUsageOf(msg OutboundMessage) (ContextUsage, bool) {
+	u, ok := msg.Metadata[MetaContextUsage].(ContextUsage)
+	return u, ok
+}
+
 // MetaDelta is the Metadata key that marks an OutboundMessage as a piece
 // of a reply being streamed: Content is the new text only, to append to
 // what came before. The turn's final OutboundMessage still carries the

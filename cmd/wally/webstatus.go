@@ -19,8 +19,12 @@ import (
 // never a key, and the workspace's base name, not its path. Channel
 // sections hold tokens and allow lists, so only their "enabled" flag is
 // read.
-func webStatus(cfg *config.Config, started time.Time, running func() []string) func() websocket.Status {
+func webStatus(cfg *config.Config, started time.Time, running func() []string, usage ...func() *websocket.UsageSummary) func() websocket.Status {
 	d := cfg.Agents.Defaults
+	var usageFn func() *websocket.UsageSummary
+	if len(usage) > 0 {
+		usageFn = usage[0]
+	}
 	base := websocket.Status{
 		Version:         version,
 		Go:              runtime.Version(),
@@ -52,6 +56,9 @@ func webStatus(cfg *config.Config, started time.Time, running func() []string) f
 		up := running()
 		for i := range st.Channels {
 			st.Channels[i].Running = slices.Contains(up, st.Channels[i].Name)
+		}
+		if usageFn != nil {
+			st.Usage = usageFn()
 		}
 		return st
 	}
