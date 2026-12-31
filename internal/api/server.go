@@ -49,7 +49,7 @@ const (
 	// maxSessionID caps session_id, which becomes part of a session key.
 	maxSessionID = 256
 	// ownedBy is /v1/models' owned_by.
-	ownedBy = "nanobot"
+	ownedBy = "wally"
 
 	// keepAliveInterval is how often a stream sends an SSE comment while
 	// the turn runs, so proxies and clients do not give up on it.

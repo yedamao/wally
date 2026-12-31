@@ -20,7 +20,7 @@ import (
 )
 
 // envTestServer makes the test binary act as an MCP stdio server.
-const envTestServer = "NANOBOT_MCP_TEST_SERVER"
+const envTestServer = "WALLY_MCP_TEST_SERVER"
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(envTestServer) {

@@ -46,7 +46,7 @@ func newTestDream(t *testing.T, cfg DreamConfig) (*Dream, *fakeDreamAgent) {
 		cfg.Store.now = func() time.Time { return time.Date(2026, 10, 18, 9, 30, 0, 0, time.UTC) }
 	}
 	if cfg.Git == "" {
-		cfg.Git = "nanobot-test-no-such-git" // git tests opt in
+		cfg.Git = "wally-test-no-such-git" // git tests opt in
 	}
 	agent := &fakeDreamAgent{outcome: DreamOutcome{Completed: true, StopReason: "completed", Reply: "done"}}
 	cfg.Run = agent.run
@@ -335,7 +335,7 @@ func TestDreamCommitsToNewRepository(t *testing.T) {
 	if res.Commit == "" || res.Cursor != 2 {
 		t.Fatalf("result = %+v", res)
 	}
-	if got := git(t, ws, "log", "-1", "--format=%s|%an <%ae>"); got != "dream: 2026-10-18T03:00:00Z|nanobot <nanobot@dream>" {
+	if got := git(t, ws, "log", "-1", "--format=%s|%an <%ae>"); got != "dream: 2026-10-18T03:00:00Z|wally <wally@dream>" {
 		t.Errorf("commit = %q", got)
 	}
 	if body := git(t, ws, "log", "-1", "--format=%b"); !strings.Contains(body, "memory/MEMORY.md") {
@@ -445,7 +445,7 @@ func TestDreamSkipsCommitInsideAnotherRepository(t *testing.T) {
 }
 
 func TestDreamWithoutGitIsANoop(t *testing.T) {
-	d, agent := newTestDream(t, DreamConfig{Git: "nanobot-test-no-such-git"})
+	d, agent := newTestDream(t, DreamConfig{Git: "wally-test-no-such-git"})
 	appendN(t, d.cfg.Store, 1)
 	agent.edit = writeMemory("- fact")
 	res, err := d.Run(context.Background())

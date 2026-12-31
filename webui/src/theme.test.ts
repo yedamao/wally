@@ -24,7 +24,7 @@ class MemStore {
 test("theme preferences are system, light, dark; default is system", () => {
   assert.deepEqual([...themePreferences], ["system", "light", "dark"]);
   assert.equal(defaultThemePreference, "system");
-  assert.equal(THEME_STORAGE_KEY, "nanobot.theme");
+  assert.equal(THEME_STORAGE_KEY, "wally.theme");
 });
 
 test("normalizeThemePreference accepts known values and falls back to system", () => {
@@ -45,10 +45,10 @@ test("resolveTheme maps preference onto a palette", () => {
   assert.equal(resolveTheme("system", false), "light");
 });
 
-test("persistThemePreference writes nanobot.theme and initialThemePreference reads it", () => {
+test("persistThemePreference writes wally.theme and initialThemePreference reads it", () => {
   const store = new MemStore();
   persistThemePreference("light", store);
-  assert.equal(store.data.get("nanobot.theme"), "light");
+  assert.equal(store.data.get("wally.theme"), "light");
   assert.equal(initialThemePreference(store), "light");
   persistThemePreference("dark", store);
   assert.equal(initialThemePreference(store), "dark");

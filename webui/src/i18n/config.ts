@@ -1,6 +1,6 @@
 // Locale settings shared with the Python nanobot WebUI: the same locale
 // codes and the same localStorage key, so a browser keeps its choice.
-export const LOCALE_STORAGE_KEY = "nanobot.locale";
+export const LOCALE_STORAGE_KEY = "wally.locale";
 
 export const supportedLocales = [
   { code: "en", nativeLabel: "English", shortLabel: "EN" },

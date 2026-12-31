@@ -329,7 +329,7 @@ func (m *Manager) Delete(name string) error {
 		return err
 	}
 	// Move the skill aside first so a failed config save can put it back.
-	staged := filepath.Join(Dir, ".nanobot-delete-"+name)
+	staged := filepath.Join(Dir, ".wally-delete-"+name)
 	r.RemoveAll(staged)
 	if err := r.Rename(target, staged); err != nil {
 		return fmt.Errorf("delete skill: %w", err)

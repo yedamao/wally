@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	reasonForeground = "This gateway runs in the foreground: restart it in its terminal, or stop it and run 'nanobot gateway --background'."
-	reasonUnmanaged  = "This gateway is not the one recorded for its config (see 'nanobot gateway status'): restart it from the command line."
+	reasonForeground = "This gateway runs in the foreground: restart it in its terminal, or stop it and run 'wally gateway --background'."
+	reasonUnmanaged  = "This gateway is not the one recorded for its config (see 'wally gateway status'): restart it from the command line."
 )
 
 // webGateway is the WebUI's gateway control (/ui/gateway). A gateway
@@ -139,7 +139,7 @@ func (a *app) spawnDetached(logPath string, args []string) error {
 	}
 	bin, err := exe()
 	if err != nil {
-		return fmt.Errorf("find the nanobot binary: %w", err)
+		return fmt.Errorf("find the wally binary: %w", err)
 	}
 	log, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {

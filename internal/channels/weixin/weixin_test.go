@@ -212,7 +212,7 @@ func TestUnknownSenderGetsPairingCode(t *testing.T) {
 	if msg["to_user_id"] != bob || toks[0] != "bob-ctx" || code == "" {
 		t.Fatalf("pairing reply = %v", msg)
 	}
-	if !strings.Contains(texts[0], "nanobot pairing approve "+code) {
+	if !strings.Contains(texts[0], "wally pairing approve "+code) {
 		t.Errorf("reply = %q", texts[0])
 	}
 	h.noInbound(t)
@@ -303,7 +303,7 @@ func TestSendChunksLongReplies(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for i, s := range texts {
-		if utf8.RuneCountInString(s) > maxMessageLen || toks[i] != "ctx-1" || seen[ids[i]] || !strings.HasPrefix(ids[i], "nanobot-") {
+		if utf8.RuneCountInString(s) > maxMessageLen || toks[i] != "ctx-1" || seen[ids[i]] || !strings.HasPrefix(ids[i], "wally-") {
 			t.Errorf("chunk %d: %d chars, context %q, client_id %q", i, utf8.RuneCountInString(s), toks[i], ids[i])
 		}
 		seen[ids[i]] = true
@@ -508,7 +508,7 @@ func TestStaleTokenWaitsForNewLogin(t *testing.T) {
 	if !errors.Is(err, errLoginExpired) || !channels.IsPermanent(err) {
 		t.Errorf("Send while logged out = %v", err)
 	}
-	if !strings.Contains(h.logs.String(), "nanobot channels login weixin --force") {
+	if !strings.Contains(h.logs.String(), "wally channels login weixin --force") {
 		t.Errorf("no hint to log in again:\n%s", h.logs)
 	}
 
@@ -611,7 +611,7 @@ func TestStartWithoutLogin(t *testing.T) {
 	h := newHarness(t, nil)
 	os.Remove(h.state.path)
 	err := h.ch.Start(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "nanobot channels login weixin") {
+	if err == nil || !strings.Contains(err.Error(), "wally channels login weixin") {
 		t.Errorf("Start = %v", err)
 	}
 }

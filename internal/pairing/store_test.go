@@ -191,7 +191,7 @@ func TestNormalizeCodeAndReply(t *testing.T) {
 			t.Errorf("NormalizeCode(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if r := Reply("ABCD-EFGH"); !strings.Contains(r, "nanobot pairing approve ABCD-EFGH") {
+	if r := Reply("ABCD-EFGH"); !strings.Contains(r, "wally pairing approve ABCD-EFGH") {
 		t.Errorf("Reply = %q", r)
 	}
 	if got := PathFor("/x/y/config.json"); got != filepath.Join("/x/y", FileName) {

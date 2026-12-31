@@ -220,10 +220,10 @@ func (s *Store) Approved() (map[string][]string, error) {
 // format_pairing_reply, pointing at the CLI instead of the WebUI). It is
 // plain text.
 func Reply(code string) string {
-	return "Hi! This is a private nanobot.\n\n" +
+	return "Hi! This is a private Wally.\n\n" +
 		"Your pairing code is: " + code + "\n\n" +
 		"Ask the owner to approve it on the host with:\n" +
-		"nanobot pairing approve " + code + "\n\n" +
+		"wally pairing approve " + code + "\n\n" +
 		fmt.Sprintf("The code expires in %d minutes.", int(DefaultTTL.Minutes()))
 }
 

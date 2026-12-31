@@ -56,7 +56,7 @@ func (a *app) status(ctx context.Context, args []string) error {
 	w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 	row := func(k, format string, args ...any) { fmt.Fprintf(w, "%s\t%s\n", k, fmt.Sprintf(format, args...)) }
 
-	row("Config:", "%s%s", path, unless(exists, " (not found; run 'nanobot onboard')"))
+	row("Config:", "%s%s", path, unless(exists, " (not found; run 'wally onboard')"))
 	ws, err := cfg.WorkspacePath()
 	if err != nil {
 		return err
@@ -190,7 +190,7 @@ func weixinLogin(name string, raw json.RawMessage, getenv func(string) string, c
 	case ok:
 		return "logged in"
 	}
-	return fmt.Sprintf("not logged in (run 'nanobot channels login %s')", name)
+	return fmt.Sprintf("not logged in (run 'wally channels login %s')", name)
 }
 
 func keySource(inFile, inEnv bool) string {

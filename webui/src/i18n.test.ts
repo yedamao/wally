@@ -30,7 +30,7 @@ test("supported locales are en and zh-CN with native labels", () => {
       ["zh-CN", "简体中文"],
     ],
   );
-  assert.equal(LOCALE_STORAGE_KEY, "nanobot.locale");
+  assert.equal(LOCALE_STORAGE_KEY, "wally.locale");
 });
 
 test("normalizeLocale maps Chinese variants to zh-CN and the rest to en", () => {
@@ -53,10 +53,10 @@ test("resolveInitialLocale prefers storage, then a supported browser language, t
   assert.equal(resolveInitialLocale(null, []), "en");
 });
 
-test("persistLocale writes nanobot.locale and initialLocale reads it back", () => {
+test("persistLocale writes wally.locale and initialLocale reads it back", () => {
   const store = memoryStore();
   persistLocale("zh-CN", store);
-  assert.equal(store.data.get("nanobot.locale"), "zh-CN");
+  assert.equal(store.data.get("wally.locale"), "zh-CN");
   assert.equal(initialLocale(store), "zh-CN");
   persistLocale("en", store);
   assert.equal(initialLocale(store), "en");

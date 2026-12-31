@@ -114,9 +114,9 @@ func (a *app) channelsLogin(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(a.stdout, ". Saved to %s.\n", statePath)
 	if !rawEnabled(raw) {
-		fmt.Fprintf(a.stdout, "Set channels.%s.enabled to true in %s, then start 'nanobot gateway'.\n", instance, path)
+		fmt.Fprintf(a.stdout, "Set channels.%s.enabled to true in %s, then start 'wally gateway'.\n", instance, path)
 	} else {
-		fmt.Fprintln(a.stdout, "Start (or restart) 'nanobot gateway' to use it; a gateway whose login expired picks it up by itself.")
+		fmt.Fprintln(a.stdout, "Start (or restart) 'wally gateway' to use it; a gateway whose login expired picks it up by itself.")
 	}
 	return nil
 }

@@ -121,7 +121,7 @@ func (r *webuiRun) waitExit(t *testing.T, e *testEnv) int {
 func helperCommand(argsFile string) func(name string, args ...string) *exec.Cmd {
 	return func(name string, args ...string) *exec.Cmd {
 		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestWebUIHelperProcess$", "--"}, args...)...)
-		cmd.Env = append(os.Environ(), "NANOBOT_WEBUI_HELPER=1", "NANOBOT_WEBUI_HELPER_ARGS="+argsFile)
+		cmd.Env = append(os.Environ(), "WALLY_WEBUI_HELPER=1", "WALLY_WEBUI_HELPER_ARGS="+argsFile)
 		return cmd
 	}
 }
@@ -131,7 +131,7 @@ func helperCommand(argsFile string) func(name string, args ...string) *exec.Cmd 
 // --strictPort", which needs $WALLY_GATEWAY_URL) the launcher
 // tests start. It serves until interrupted.
 func TestWebUIHelperProcess(t *testing.T) {
-	if os.Getenv("NANOBOT_WEBUI_HELPER") == "" {
+	if os.Getenv("WALLY_WEBUI_HELPER") == "" {
 		t.Skip("helper process")
 	}
 	args := os.Args
@@ -141,7 +141,7 @@ func TestWebUIHelperProcess(t *testing.T) {
 			break
 		}
 	}
-	os.WriteFile(os.Getenv("NANOBOT_WEBUI_HELPER_ARGS")+"."+args[0], []byte(strings.Join(args, " ")), 0o600)
+	os.WriteFile(os.Getenv("WALLY_WEBUI_HELPER_ARGS")+"."+args[0], []byte(strings.Join(args, " ")), 0o600)
 	host, port := "127.0.0.1", ""
 	for i, a := range args {
 		switch a {
@@ -175,7 +175,7 @@ func TestWebUIBackgroundDeprecated(t *testing.T) {
 		t.Fatalf("exit = %d, want 1", code)
 	}
 	out := e.stderr.String()
-	for _, want := range []string{"no longer owns gateway lifecycle", "nanobot gateway --background --config " + e.configPath + " --workspace '/my ws'", "nanobot webui --config " + e.configPath} {
+	for _, want := range []string{"no longer owns gateway lifecycle", "wally gateway --background --config " + e.configPath + " --workspace '/my ws'", "wally webui --config " + e.configPath} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stderr missing %q:\n%s", want, out)
 		}
@@ -285,8 +285,8 @@ func TestWebUILogFilter(t *testing.T) {
 	var out strings.Builder
 	f := &logFilter{w: &out}
 	io.WriteString(f, "time=x level=INFO msg=hi\ntime=x level=WARN msg=careful\ntime=x lev")
-	io.WriteString(f, "el=ERROR msg=bad\nnanobot: boom\n")
-	if got, want := out.String(), "time=x level=WARN msg=careful\ntime=x level=ERROR msg=bad\nnanobot: boom\n"; got != want {
+	io.WriteString(f, "el=ERROR msg=bad\nwally: boom\n")
+	if got, want := out.String(), "time=x level=WARN msg=careful\ntime=x level=ERROR msg=bad\nwally: boom\n"; got != want {
 		t.Errorf("filtered = %q, want %q", got, want)
 	}
 }

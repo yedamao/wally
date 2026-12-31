@@ -165,7 +165,7 @@ func TestRemoteRequestsNeedSignIn(t *testing.T) {
 	for _, auth := range []func(*http.Request){
 		func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+testToken) },
 		func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+testSecret) },
-		func(r *http.Request) { r.Header.Set("X-Nanobot-Auth", testSecret) },
+		func(r *http.Request) { r.Header.Set("X-Wally-Auth", testSecret) },
 	} {
 		for _, path := range []string{StatusPath, ChatsPath, SettingsPath} {
 			if rec := do(mux, http.MethodGet, path, lanHost, peer, auth); rec.Code != http.StatusOK {

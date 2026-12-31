@@ -75,7 +75,7 @@ func (a *app) gateway(ctx context.Context, args []string) (err error) {
 	flags := addCommonFlags(fs)
 	host := fs.String("host", "", "health endpoint host (overrides gateway.host)")
 	port := fs.Int("port", -1, "health endpoint port (overrides gateway.port; 0 picks a free port)")
-	background := fs.Bool("background", false, "start the gateway detached from the terminal (stop it with 'nanobot gateway stop')")
+	background := fs.Bool("background", false, "start the gateway detached from the terminal (stop it with 'wally gateway stop')")
 	fs.Usage = func() {
 		fmt.Fprintf(a.stderr, "%s\nFlags:\n", gatewayUsage)
 		fs.PrintDefaults()

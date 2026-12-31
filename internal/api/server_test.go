@@ -279,7 +279,7 @@ func TestHealthAndModels(t *testing.T) {
 	if models.Object != "list" || len(models.Data) != 1 || models.Data[0].ID != testModel || models.Data[0].Object != "model" {
 		t.Errorf("models = %+v", models)
 	}
-	if !strings.Contains(r.body, `"owned_by":"nanobot"`) {
+	if !strings.Contains(r.body, `"owned_by":"wally"`) {
 		t.Errorf("models body = %s", r.body)
 	}
 }

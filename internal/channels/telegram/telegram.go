@@ -458,7 +458,7 @@ func (c *Channel) handle(ctx context.Context, m *message) {
 		return
 	}
 	if isCommand && strings.EqualFold(strings.Fields(text)[0], "/start") {
-		greeting := fmt.Sprintf("👋 Hi %s! I'm nanobot.\n\nSend me a message and I'll respond!\nType /help to see available commands.", m.From.FirstName)
+		greeting := fmt.Sprintf("👋 Hi %s! I'm Wally.\n\nSend me a message and I'll respond!\nType /help to see available commands.", m.From.FirstName)
 		if err := c.sendText(ctx, m.Chat.ID, topicID(m), nil, greeting); err != nil {
 			c.log.Warn("telegram: send /start greeting", "chat_id", chatID, "error", err)
 		}
@@ -643,7 +643,7 @@ func (c *Channel) deny(ctx context.Context, m *message, senderID string) {
 		c.log.Warn("telegram: send pairing code", "sender", senderID, "error", err)
 		return
 	}
-	c.log.Info("telegram: sent a pairing code; approve it with 'nanobot pairing approve <code>'",
+	c.log.Info("telegram: sent a pairing code; approve it with 'wally pairing approve <code>'",
 		"code", code, "sender", senderID, "chat_id", m.Chat.ID)
 }
 

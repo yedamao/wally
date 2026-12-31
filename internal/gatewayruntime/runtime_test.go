@@ -36,7 +36,7 @@ func newFake(t *testing.T, workspace string) (*Runtime, *fakeProcs) {
 	}
 	f := &fakeProcs{alive: map[int]bool{100: true}, next: 5000}
 	rt := New(inst)
-	rt.Executable = func() (string, error) { return "/bin/nanobot", nil }
+	rt.Executable = func() (string, error) { return "/bin/wally", nil }
 	rt.Spawn = func(argv []string, _ *os.File) (int, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -150,7 +150,7 @@ func TestStartBackgroundAndStop(t *testing.T) {
 	if !s.Running || s.PID != 5001 || s.Port != 18800 || s.LaunchMode != LaunchBackground || s.Lifetime != LifetimeExplicit {
 		t.Errorf("status %+v", s)
 	}
-	want := "/bin/nanobot gateway --config " + rt.Instance.ConfigPath + " --workspace /ws --host 127.0.0.1 --port 18800 --verbose"
+	want := "/bin/wally gateway --config " + rt.Instance.ConfigPath + " --workspace /ws --host 127.0.0.1 --port 18800 --verbose"
 	if got := strings.Join(f.spawned[0], " "); got != want {
 		t.Errorf("argv %q, want %q", got, want)
 	}

@@ -22,7 +22,7 @@ const (
 	// agentCronNote follows every job the cron tool adds from `nanobot
 	// agent`: like nanobot, the job is stored, but only the gateway runs
 	// jobs, and it has no channel to deliver to this terminal.
-	agentCronNote = "Note: scheduled jobs only run while `nanobot gateway` is running. " +
+	agentCronNote = "Note: scheduled jobs only run while `wally gateway` is running. " +
 		"A job created here runs in this CLI session; its reply is saved to the session history but cannot be shown in the terminal."
 )
 

@@ -44,7 +44,7 @@ Or enable it manually in `config.json` and run `wally gateway`:
 ## Workbench Pages & Features
 
 The WebUI is localized in **English** and **Simplified Chinese (简体中文)**
-(stored in `localStorage` under `nanobot.locale`) and supports system/light/dark
+(stored in `localStorage` under `wally.locale`) and supports system/light/dark
 themes:
 
 - **Chat (`#/`):** streaming replies (`delta` frames), collapsible reasoning
@@ -143,10 +143,10 @@ another device on a trusted LAN, configure a secret (or run
 `"websocketRequiresToken": true` to require sign-in from localhost too.)
 
 - Remote browsers sign in at `POST /ui/login` and receive a 24-hour
-  `httpOnly`, `SameSite=Strict` session cookie (`nanobot_go_session`). 10
+  `httpOnly`, `SameSite=Strict` session cookie (`wally_session`). 10
   failed sign-ins within 5 minutes rate-limit with HTTP 429.
 - API clients may pass `Authorization: Bearer <secret>` or
-  `X-Nanobot-Auth: <secret>` (and `/ws?token=<secret>`).
+  `X-Wally-Auth: <secret>` (and `/ws?token=<secret>`).
 - All state-changing `/ui/*` routes enforce same-origin protection.
 - Traffic is plain HTTP: use a trusted LAN or put a TLS reverse proxy in front
   (passing `X-Forwarded-For` so proxied requests do not appear local).

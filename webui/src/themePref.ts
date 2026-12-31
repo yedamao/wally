@@ -1,6 +1,6 @@
 // Theme preference: system (default) follows prefers-color-scheme;
 // light / dark force a palette. Stored in localStorage like the locale.
-export const THEME_STORAGE_KEY = "nanobot.theme";
+export const THEME_STORAGE_KEY = "wally.theme";
 
 export const themePreferences = ["system", "light", "dark"] as const;
 export type ThemePreference = (typeof themePreferences)[number];

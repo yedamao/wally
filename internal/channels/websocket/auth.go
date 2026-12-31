@@ -25,7 +25,7 @@ const (
 	LogoutPath = "/ui/logout"
 	// SessionCookie holds a random session id issued by LoginPath; the
 	// secret itself is never stored in the browser.
-	SessionCookie = "nanobot_go_session"
+	SessionCookie = "wally_session"
 	// SessionTTL is how long a session lasts after sign-in.
 	SessionTTL = 24 * time.Hour
 
@@ -191,7 +191,7 @@ func (a *auth) authenticated(r *http.Request, allowQuery bool) bool {
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && a.isSecret(strings.TrimSpace(token)) {
 		return true
 	}
-	if a.isSecret(strings.TrimSpace(r.Header.Get("X-Nanobot-Auth"))) {
+	if a.isSecret(strings.TrimSpace(r.Header.Get("X-Wally-Auth"))) {
 		return true
 	}
 	if c, err := r.Cookie(SessionCookie); err == nil && a.isSession(c.Value) {

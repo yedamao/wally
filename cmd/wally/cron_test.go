@@ -148,7 +148,7 @@ func TestAgentCronToolStoresJobWithNote(t *testing.T) {
 	if code := e.run(t, nil, "agent", "-m", "remind me", "--workspace", e.workspace); code != 0 {
 		t.Fatalf("exit = %d, stderr %s", code, e.stderr)
 	}
-	if out := e.stdout.String(); !strings.Contains(out, "scheduled: Created job 'stand up'") || !strings.Contains(out, "only run while `nanobot gateway` is running") {
+	if out := e.stdout.String(); !strings.Contains(out, "scheduled: Created job 'stand up'") || !strings.Contains(out, "only run while `wally gateway` is running") {
 		t.Errorf("stdout = %q", out)
 	}
 	jobs, err := cron.NewStore(e.workspace).Load()

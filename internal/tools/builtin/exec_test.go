@@ -111,8 +111,8 @@ func TestExecAllowPatterns(t *testing.T) {
 // environment), only a minimal environment plus explicitly allowed keys.
 func TestExecMinimalEnv(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-secret")
-	t.Setenv("NANOBOT_TEST_ALLOWED", "visible")
-	e, _ := newExec(t, ExecConfig{AllowEnv: []string{"NANOBOT_TEST_ALLOWED", "NANOBOT_TEST_UNSET"}})
+	t.Setenv("WALLY_TEST_ALLOWED", "visible")
+	e, _ := newExec(t, ExecConfig{AllowEnv: []string{"WALLY_TEST_ALLOWED", "WALLY_TEST_UNSET"}})
 	res := run(t, e, map[string]any{"command": "env"})
 	if res.IsError {
 		t.Fatal(res.Content)
@@ -120,12 +120,12 @@ func TestExecMinimalEnv(t *testing.T) {
 	if strings.Contains(res.Content, "sk-secret") {
 		t.Errorf("secret leaked into command environment:\n%s", res.Content)
 	}
-	for _, want := range []string{"NANOBOT_TEST_ALLOWED=visible", "HOME=", "PATH="} {
+	for _, want := range []string{"WALLY_TEST_ALLOWED=visible", "HOME=", "PATH="} {
 		if !strings.Contains(res.Content, want) {
 			t.Errorf("env missing %q:\n%s", want, res.Content)
 		}
 	}
-	if strings.Contains(res.Content, "NANOBOT_TEST_UNSET") {
+	if strings.Contains(res.Content, "WALLY_TEST_UNSET") {
 		t.Errorf("unset allowed key should be omitted:\n%s", res.Content)
 	}
 }

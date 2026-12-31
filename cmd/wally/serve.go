@@ -13,7 +13,7 @@ import (
 // serveCronNote follows every job the cron tool adds from `nanobot
 // serve`: the job is stored, but only the gateway runs jobs, and an API
 // session has no chat to deliver to.
-const serveCronNote = "Note: scheduled jobs only run while `nanobot gateway` is running. " +
+const serveCronNote = "Note: scheduled jobs only run while `wally gateway` is running. " +
 	"A job created through the API runs in its API session; its reply is saved to the session history but is not delivered anywhere."
 
 // serve runs the OpenAI-compatible API on api.host:api.port until SIGINT
