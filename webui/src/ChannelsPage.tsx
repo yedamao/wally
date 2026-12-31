@@ -283,7 +283,7 @@ export function ChannelsPage() {
   );
 }
 
-const channelTitles: Record<string, string> = { telegram: "Telegram", weixin: "WeChat" };
+const channelTitles: Record<string, string> = { telegram: "Telegram", feishu: "Feishu (Lark)", weixin: "WeChat" };
 
 function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSaved: (c: ChannelConfig) => void }) {
   const t = useT();
@@ -336,7 +336,8 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
     setTesting(true);
     setNote({ kind: "", text: t("common.testing") });
     try {
-      setNote(testNote(await testChannelConfig(c.name, token || undefined), t));
+      const appId = c.name === "feishu" ? draft.appId.trim() || undefined : undefined;
+      setNote(testNote(await testChannelConfig(c.name, token || undefined, appId), t));
     } catch (err) {
       setNote({ kind: "error", text: t("common.notTested", { message: (err as Error).message }) });
     } finally {
@@ -346,8 +347,11 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
 
   const id = "channel-" + c.name.replace(/[^a-zA-Z0-9_-]/g, "-");
   const isWeixin = isWeixinChannel(c.name);
+  const isFeishu = c.name === "feishu";
   const dirty = Object.keys(diffChannel(c, draft)).length > 0;
-  const tokenLabel = t(c.name === "telegram" ? "channels.newBotToken" : "channels.newToken");
+  const tokenLabel = t(
+    c.name === "telegram" ? "channels.newBotToken" : isFeishu ? "channels.newAppSecret" : "channels.newToken",
+  );
   return (
     <form
       className={isWeixin ? "form-card settings-card weixin-instance-card" : "cron-form"}
@@ -381,7 +385,9 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
         </h3>
       )}
       <div className={isWeixin ? "weixin-instance-body" : undefined}>
-        <p className="page-empty">{t("channels.tokenLabel", { status: tokenStatus(c, t) })}</p>
+        <p className="page-empty">
+          {t(isFeishu ? "channels.secretLabel" : "channels.tokenLabel", { status: tokenStatus(c, t) })}
+        </p>
         <fieldset className="cron-fields" disabled={saving}>
         {!isWeixin && (
           <label htmlFor={id + "-enabled"}>
@@ -394,6 +400,20 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
             {t("common.enabled")}
           </label>
         )}
+        {isFeishu && (
+          <label htmlFor={id + "-appid"}>
+            {t("channels.appId")}
+            <input
+              id={id + "-appid"}
+              type="text"
+              spellCheck={false}
+              maxLength={256}
+              placeholder={t("channels.appIdPlaceholder")}
+              value={draft.appId}
+              onChange={(e) => set("appId", e.target.value)}
+            />
+          </label>
+        )}
         <label htmlFor={id + "-token"}>
           {tokenLabel}
           <input
@@ -404,10 +424,12 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
             maxLength={4096}
             placeholder={
               c.hasToken
-                ? t("channels.keepTokenPlaceholder")
+                ? t(isFeishu ? "channels.keepSecretPlaceholder" : "channels.keepTokenPlaceholder")
                 : c.name === "telegram"
                   ? t("channels.telegramTokenPlaceholder")
-                  : t("channels.weixinTokenPlaceholder")
+                  : isFeishu
+                    ? t("channels.feishuSecretPlaceholder")
+                    : t("channels.weixinTokenPlaceholder")
             }
             disabled={draft.clearToken}
             value={draft.token}
@@ -425,7 +447,7 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
             onChange={(e) => set("allowFrom", e.target.value)}
           />
         </label>
-        {c.name === "telegram" && (
+        {(c.name === "telegram" || isFeishu) && (
           <>
             <label htmlFor={id + "-group"}>
               {t("channels.groupMessages")}
@@ -444,15 +466,17 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
               />{" "}
               {t("channels.replyToMessage")}
             </label>
-            <label htmlFor={id + "-keyboards"}>
-              <input
-                id={id + "-keyboards"}
-                type="checkbox"
-                checked={draft.inlineKeyboards}
-                onChange={(e) => set("inlineKeyboards", e.target.checked)}
-              />{" "}
-              {t("channels.inlineKeyboards")}
-            </label>
+            {c.name === "telegram" && (
+              <label htmlFor={id + "-keyboards"}>
+                <input
+                  id={id + "-keyboards"}
+                  type="checkbox"
+                  checked={draft.inlineKeyboards}
+                  onChange={(e) => set("inlineKeyboards", e.target.checked)}
+                />{" "}
+                {t("channels.inlineKeyboards")}
+              </label>
+            )}
             <label htmlFor={id + "-base"}>
               {t("common.apiBase")}
               <input
@@ -497,17 +521,19 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
             </label>
           </>
         )}
-        <label htmlFor={id + "-poll"}>
-          {t("channels.pollTimeout")}
-          <input
-            id={id + "-poll"}
-            type="text"
-            inputMode="numeric"
-            placeholder={t("channels.default")}
-            value={draft.pollTimeout}
-            onChange={(e) => set("pollTimeout", e.target.value)}
-          />
-        </label>
+        {!isFeishu && (
+          <label htmlFor={id + "-poll"}>
+            {t("channels.pollTimeout")}
+            <input
+              id={id + "-poll"}
+              type="text"
+              inputMode="numeric"
+              placeholder={t("channels.default")}
+              value={draft.pollTimeout}
+              onChange={(e) => set("pollTimeout", e.target.value)}
+            />
+          </label>
+        )}
         </fieldset>
       {isWeixin && c.login && (
         <WeixinLoginStatus id={id} name={c.name} login={c.login} running={c.running} onCleared={(v) => onSaved(withLogin(c, v))} />
@@ -525,7 +551,15 @@ function ChannelConfigForm({ config: c, onSaved }: { config: ChannelConfig; onSa
           aria-pressed={draft.clearToken}
           onClick={() => setDraft((d) => ({ ...d, token: "", clearToken: !d.clearToken }))}
         >
-          {t(draft.clearToken ? "channels.keepToken" : "channels.clearToken")}
+          {t(
+            isFeishu
+              ? draft.clearToken
+                ? "channels.keepSecret"
+                : "channels.clearSecret"
+              : draft.clearToken
+                ? "channels.keepToken"
+                : "channels.clearToken",
+          )}
         </button>
         {c.testSupported && (
           <button type="button" disabled={saving || testing || !canTest(c, draft)} onClick={() => void test()}>

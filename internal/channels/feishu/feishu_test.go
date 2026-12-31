@@ -1,0 +1,276 @@
+package feishu
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/yedamao/wally/internal/bus"
+	"github.com/yedamao/wally/internal/channels"
+	"github.com/yedamao/wally/internal/pairing"
+)
+
+func TestParseConfig(t *testing.T) {
+	env := map[string]string{
+		EnvAppID:     "cli_env_id",
+		EnvAppSecret: "sec_env_secret",
+	}
+	cfg, err := ParseConfig(json.RawMessage(`{"enabled":true}`), func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("ParseConfig with env = %v", err)
+	}
+	if cfg.AppID != "cli_env_id" || cfg.AppSecret != "sec_env_secret" || cfg.APIBase != DefaultAPIBase || cfg.GroupPolicy != GroupPolicyMention {
+		t.Errorf("cfg = %+v", cfg)
+	}
+
+	// Missing fields fail cleanly without leaking secret.
+	_, err = ParseConfig(json.RawMessage(`{"enabled":true,"appSecret":"super-secret","groupPolicy":"bad"}`), nil)
+	if err == nil || strings.Contains(err.Error(), "super-secret") {
+		t.Fatalf("expected validation error without secret, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "appId") || !strings.Contains(err.Error(), "groupPolicy") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestFrameRoundTripAndCombiner(t *testing.T) {
+	in := wsFrame{
+		SeqID:           42,
+		LogID:           99,
+		Service:         7,
+		Method:          frameMethodData,
+		Headers:         []frameHeader{{Key: headerType, Value: msgTypeEvent}, {Key: headerMessageID, Value: "m1"}},
+		PayloadEncoding: "utf-8",
+		PayloadType:     "json",
+		Payload:         []byte(`{"hello":"feishu"}`),
+		LogIDNew:        "log-new-1",
+	}
+	got, err := decodeFrame(encodeFrame(in))
+	if err != nil {
+		t.Fatalf("decodeFrame: %v", err)
+	}
+	if got.SeqID != 42 || got.LogID != 99 || got.Service != 7 || got.Method != frameMethodData ||
+		got.header(headerType) != msgTypeEvent || got.header(headerMessageID) != "m1" ||
+		string(got.Payload) != `{"hello":"feishu"}` || got.LogIDNew != "log-new-1" {
+		t.Errorf("decoded frame = %+v", got)
+	}
+
+	comb := newFrameCombiner()
+	if _, ok := comb.add("m1", 2, 1, []byte("world")); ok {
+		t.Fatal("expected combiner to wait for part 0")
+	}
+	full, ok := comb.add("m1", 2, 0, []byte("hello "))
+	if !ok || string(full) != "hello world" {
+		t.Errorf("combined = %q, %v", string(full), ok)
+	}
+}
+
+func TestExtractMessageContent(t *testing.T) {
+	if got := extractMessageContent("text", `{"text":"hello wally"}`); got != "hello wally" {
+		t.Errorf("text = %q", got)
+	}
+	post := `{"title":"Daily","content":[[{"tag":"text","text":"See "},{"tag":"a","text":"docs","href":"https://example.com"}]]}`
+	if got := extractMessageContent("post", post); got != "Daily\nSee [docs](https://example.com)" {
+		t.Errorf("post = %q", got)
+	}
+	if got := extractMessageContent("file", `{"file_name":"report.xlsx"}`); got != "[file: report.xlsx]" {
+		t.Errorf("file = %q", got)
+	}
+}
+
+func TestChannelWebSocketRoundTripAndSend(t *testing.T) {
+	var mu sync.Mutex
+	var sentBodies []map[string]any
+	var sentPaths []string
+	ackCh := make(chan wsFrame, 1)
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "tenant_access_token": "t-token-1", "expire": 7200,
+			})
+		case r.URL.Path == "/callback/ws/endpoint":
+			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?service_id=3"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"URL":          wsURL,
+					"ClientConfig": map[string]any{"PingInterval": 60},
+				},
+			})
+		case r.URL.Path == "/ws":
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			eventJSON := `{"header":{"event_id":"ev-1","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_alice"},"sender_type":"user"},"message":{"message_id":"om_1","chat_id":"oc_chat1","chat_type":"p2p","message_type":"text","content":"{\"text\":\"hi wally\"}"}}}`
+			evFrame := wsFrame{
+				SeqID:   1,
+				Service: 3,
+				Method:  frameMethodData,
+				Headers: []frameHeader{
+					{Key: headerType, Value: msgTypeEvent},
+					{Key: headerMessageID, Value: "m-1"},
+					{Key: headerSum, Value: "1"},
+					{Key: headerSeq, Value: "0"},
+				},
+				Payload: []byte(eventJSON),
+			}
+			if err := conn.Write(r.Context(), websocket.MessageBinary, encodeFrame(evFrame)); err != nil {
+				return
+			}
+			_, rawAck, err := conn.Read(r.Context())
+			if err == nil {
+				if ack, decErr := decodeFrame(rawAck); decErr == nil {
+					ackCh <- ack
+				}
+			}
+			<-r.Context().Done()
+		case strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages"):
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sentPaths = append(sentPaths, r.URL.Path)
+			sentBodies = append(sentBodies, body)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "msg": "ok"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	b := bus.NewMessageBus(8)
+	cfg := Config{
+		Enabled:        true,
+		AppID:          "cli_test",
+		AppSecret:      "sec_test",
+		AllowFrom:      []string{"ou_alice"},
+		APIBase:        srv.URL,
+		GroupPolicy:    GroupPolicyMention,
+		ReplyToMessage: true,
+	}
+	ch, err := New(cfg, channels.Deps{Name: Name, Bus: b}, Options{HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := ch.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = ch.Stop(context.Background()) }()
+
+	// Verify inbound message arrived on bus.
+	in, err := b.ConsumeInbound(ctx)
+	if err != nil {
+		t.Fatalf("ConsumeInbound: %v", err)
+	}
+	if in.Channel != Name || in.SenderID != "ou_alice" || in.ChatID != "oc_chat1" || in.Content != "hi wally" {
+		t.Errorf("inbound = %+v", in)
+	}
+	// Verify ACK was sent back over WebSocket.
+	select {
+	case ack := <-ackCh:
+		if string(ack.Payload) != `{"code":200}` {
+			t.Errorf("ack payload = %q", string(ack.Payload))
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for ws ACK")
+	}
+
+	// Verify Send delivers interactive markdown card via reply endpoint.
+	if err := ch.Send(ctx, bus.OutboundMessage{
+		Channel:  Name,
+		ChatID:   "oc_chat1",
+		Content:  "**Hello** from Wally",
+		Metadata: map[string]any{"message_id": "om_1"},
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	// Streamed updates are dropped.
+	if err := ch.Send(ctx, bus.OutboundMessage{
+		Channel:  Name,
+		ChatID:   "oc_chat1",
+		Content:  "partial",
+		Metadata: map[string]any{bus.MetaDelta: true},
+	}); err != nil {
+		t.Fatalf("Send(delta): %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sentPaths) != 1 || sentPaths[0] != "/open-apis/im/v1/messages/om_1/reply" {
+		t.Fatalf("sentPaths = %v", sentPaths)
+	}
+	if sentBodies[0]["msg_type"] != "interactive" || !strings.Contains(sentBodies[0]["content"].(string), "**Hello** from Wally") {
+		t.Errorf("sentBodies[0] = %+v", sentBodies[0])
+	}
+}
+
+func TestPairingAndGroupMentionPolicy(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 3600})
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if c, ok := body["content"].(string); ok {
+			sent = append(sent, c)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+	}))
+	defer srv.Close()
+
+	store := pairing.NewStore(filepath.Join(t.TempDir(), "pairing.json"))
+	b := bus.NewMessageBus(8)
+	ch, err := New(Config{
+		Enabled:     true,
+		AppID:       "cli_1",
+		AppSecret:   "sec_1",
+		APIBase:     srv.URL,
+		GroupPolicy: GroupPolicyMention,
+	}, channels.Deps{Name: Name, Bus: b}, Options{Pairing: store, HTTPClient: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unapproved DM sender gets a pairing code.
+	dmEvent := `{"header":{"event_id":"e1","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_bob"},"sender_type":"user"},"message":{"message_id":"om_2","chat_id":"oc_dm","chat_type":"p2p","message_type":"text","content":"{\"text\":\"hello\"}"}}}`
+	ch.handleEvent(context.Background(), []byte(dmEvent))
+	if len(sent) != 1 || !strings.Contains(sent[0], "pairing approve") {
+		t.Fatalf("expected pairing reply, got %v", sent)
+	}
+
+	// Group message without mention is ignored even for allowed sender.
+	ch.allow["ou_bob"] = true
+	groupNoMention := `{"header":{"event_id":"e2","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_bob"},"sender_type":"user"},"message":{"message_id":"om_3","chat_id":"oc_grp","chat_type":"group","message_type":"text","content":"{\"text\":\"casual chat\"}"}}}`
+	ch.handleEvent(context.Background(), []byte(groupNoMention))
+	if b.InboundLen() != 0 {
+		t.Fatalf("expected unmentioned group message to be dropped")
+	}
+
+	// Group message with mention strips @_user_1 and publishes.
+	groupMention := `{"header":{"event_id":"e3","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_bob"},"sender_type":"user"},"message":{"message_id":"om_4","chat_id":"oc_grp","chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 summarize this\"}","mentions":[{"key":"@_user_1","name":"Wally"}]}}}`
+	ch.handleEvent(context.Background(), []byte(groupMention))
+	if b.InboundLen() != 1 {
+		t.Fatalf("expected mentioned group message to be published")
+	}
+	in, _ := b.ConsumeInbound(context.Background())
+	if in.Content != "summarize this" {
+		t.Errorf("in.Content = %q, want %q", in.Content, "summarize this")
+	}
+}

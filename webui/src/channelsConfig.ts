@@ -6,6 +6,7 @@ import { enT, type Invalid, type Translator } from "./i18n/translate.ts";
  * the comma-separated list as typed. */
 export interface ChannelDraft {
   enabled: boolean;
+  appId: string;
   token: string;
   clearToken: boolean;
   allowFrom: string;
@@ -70,6 +71,7 @@ export function partitionChannelConfigs(list: ChannelConfig[]): {
 export function channelDraft(c: ChannelConfig): ChannelDraft {
   return {
     enabled: c.enabled,
+    appId: c.appId ?? "",
     token: "",
     clearToken: false,
     allowFrom: c.allowFrom.join(", "),
@@ -110,13 +112,20 @@ export function diffChannel(saved: ChannelConfig, d: ChannelDraft): ChannelConfi
   }
   const allow = parseAllowFrom(d.allowFrom);
   if (!sameList(allow, saved.allowFrom)) patch.allowFrom = allow;
-  const poll = d.pollTimeout.trim() === "" ? 0 : Number(d.pollTimeout.trim());
-  if (poll !== saved.pollTimeout) patch.pollTimeout = poll;
+  if (saved.name !== "feishu") {
+    const poll = d.pollTimeout.trim() === "" ? 0 : Number(d.pollTimeout.trim());
+    if (poll !== saved.pollTimeout) patch.pollTimeout = poll;
+  }
   if (saved.name === "telegram") {
     if (d.apiBase.trim() !== (saved.apiBase ?? "")) patch.apiBase = d.apiBase.trim();
     if (d.groupPolicy !== (saved.groupPolicy ?? "")) patch.groupPolicy = d.groupPolicy;
     if (d.replyToMessage !== (saved.replyToMessage ?? false)) patch.replyToMessage = d.replyToMessage;
     if (d.inlineKeyboards !== (saved.inlineKeyboards ?? false)) patch.inlineKeyboards = d.inlineKeyboards;
+  } else if (saved.name === "feishu") {
+    if (d.appId.trim() !== (saved.appId ?? "")) patch.appId = d.appId.trim();
+    if (d.apiBase.trim() !== (saved.apiBase ?? "")) patch.apiBase = d.apiBase.trim();
+    if (d.groupPolicy !== (saved.groupPolicy ?? "")) patch.groupPolicy = d.groupPolicy;
+    if (d.replyToMessage !== (saved.replyToMessage ?? false)) patch.replyToMessage = d.replyToMessage;
   } else if (isWeixinChannel(saved.name)) {
     if (d.baseUrl.trim() !== (saved.baseUrl ?? "")) patch.baseUrl = d.baseUrl.trim();
     if (d.routeTag.trim() !== (saved.routeTag ?? "")) patch.routeTag = d.routeTag.trim();
@@ -164,6 +173,17 @@ export function checkChannel(saved: ChannelConfig, d: ChannelDraft): Invalid | n
     if (bad === "credentials") return { key: "channels.validation.apiBaseCredentials" };
     if (d.enabled && !hasTokenAfter(saved, d)) return { key: "channels.validation.telegramNeedsToken" };
   }
+  if (saved.name === "feishu") {
+    const appId = d.appId.trim();
+    if (appId && /[\s\p{Cc}]/u.test(appId)) return { key: "channels.validation.appIdSpaces" };
+    const bad = urlProblem(d.apiBase);
+    if (bad === "scheme") return { key: "channels.validation.apiBaseUrl" };
+    if (bad === "credentials") return { key: "channels.validation.apiBaseCredentials" };
+    const hasAppId = appId !== "" || saved.env_overrides.includes("appId");
+    if (d.enabled && (!hasAppId || !hasTokenAfter(saved, d))) {
+      return { key: "channels.validation.feishuNeedsCredentials" };
+    }
+  }
   if (isWeixinChannel(saved.name)) {
     const bad = urlProblem(d.baseUrl);
     if (bad === "scheme") return { key: "channels.validation.baseUrlUrl" };
@@ -206,7 +226,12 @@ export function channelState(c: ChannelConfig, t: Translator = enT): string {
 /** canTest reports whether Test has a token to probe. */
 export function canTest(c: ChannelConfig, d: ChannelDraft): boolean {
   if (!c.testSupported || d.clearToken) return false;
-  return d.token.trim() !== "" || c.hasToken || c.env_overrides.includes("token");
+  const hasSecret = d.token.trim() !== "" || c.hasToken || c.env_overrides.includes("token");
+  if (c.name === "feishu") {
+    const hasAppId = d.appId.trim() !== "" || c.env_overrides.includes("appId");
+    return hasAppId && hasSecret;
+  }
+  return hasSecret;
 }
 
 /** testNote is the card's note for a probe's result. */

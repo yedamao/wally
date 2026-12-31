@@ -18,6 +18,7 @@ import (
 	"github.com/yedamao/wally/internal/api"
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/channels"
+	"github.com/yedamao/wally/internal/channels/feishu"
 	"github.com/yedamao/wally/internal/channels/telegram"
 	"github.com/yedamao/wally/internal/channels/websocket"
 	"github.com/yedamao/wally/internal/channels/weixin"
@@ -427,6 +428,11 @@ func (a *app) channelRegistry(configPath, host string, ws *security.Workspace, s
 	r := channels.NewRegistry()
 	store := pairing.NewStore(pairing.PathFor(configPath))
 	builtins := map[string]channels.Factory{
+		feishu.Name: feishu.Factory(feishu.Options{
+			Getenv:    a.getenv,
+			Pairing:   store,
+			Workspace: ws.Root,
+		}),
 		telegram.Name: telegram.Factory(telegram.Options{
 			Getenv:      a.getenv,
 			Pairing:     store,

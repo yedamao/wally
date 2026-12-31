@@ -18,7 +18,7 @@ one chat run in order.
 }
 ```
 
-Supported channels: [Telegram](#telegram), [WeChat](#wechat), and `websocket`
+Supported channels: [Feishu](#feishu), [Telegram](#telegram), [WeChat](#wechat), and `websocket`
 ([WebUI](webui.md)).
 
 - **Health endpoint:** `GET http://<host>:<port>/healthz` (and `/health`)
@@ -71,6 +71,45 @@ aliases.) Install from a compiled binary (`go build` or `go install`), not
   gateway, so `wally gateway status` sees it and `wally webui` attaches to it.
 - **Environment:** only `PATH` is captured at install time; store API keys and
   tokens in `config.json` rather than shell-profile env vars.
+
+---
+
+## Feishu (Lark)
+
+Wally connects to Feishu / Lark via **WebSocket Long Connection** mode — no
+public webhook URL or reverse proxy is needed.
+
+1. In the [Feishu Open Platform](https://open.feishu.cn/app) (or Lark Open
+   Platform), create a Custom App and enable the **Bot** capability.
+2. Under **Permissions**, grant:
+   - `im:message` (send/receive messages)
+   - `im:message.p2p_msg:readonly` (direct messages)
+   - `im:message.group_at_msg:readonly` (group @-mentions)
+3. Under **Events & Callbacks → Event Configuration**, choose **Receive events
+   through persistent connection (WebSocket)** and subscribe to
+   `im.message.receive_v1`.
+4. Add `channels.feishu` to `~/.wally/config.json` and start `wally gateway`:
+
+```json
+{
+  "channels": {
+    "feishu": {
+      "enabled": true,
+      "appId": "cli_your_app_id",
+      "appSecret": "your_app_secret",
+      "allowFrom": ["ou_your_open_id"],
+      "groupPolicy": "mention",
+      "replyToMessage": true
+    }
+  }
+}
+```
+
+Only `enabled`, `appId` (or `WALLY_FEISHU_APP_ID`), and `appSecret` (or
+`WALLY_FEISHU_APP_SECRET`) are required. Set `"apiBase": "https://open.larksuite.com"`
+for international Lark. With an empty `allowFrom`, DM strangers receive a
+10-minute pairing code (`wally pairing approve <code>`). Replies are delivered
+as Feishu schema-2.0 interactive Markdown cards.
 
 ---
 

@@ -744,7 +744,8 @@ export interface ChannelConfig {
   allowFrom: string[];
   /** Seconds; 0 uses the default. */
   pollTimeout: number;
-  /** Telegram. */
+  /** Telegram / Feishu. */
+  appId?: string;
   apiBase?: string;
   groupPolicy?: string;
   replyToMessage?: boolean;
@@ -783,6 +784,7 @@ export interface WeixinLogin {
 /** The body of PATCH /ui/channels/config/{name}. */
 export interface ChannelConfigPatch {
   enabled?: boolean;
+  appId?: string;
   token?: string;
   clearToken?: boolean;
   allowFrom?: string[];
@@ -829,11 +831,14 @@ export async function clearChannelLogin(name: string): Promise<ChannelConfig> {
 
 // POST /ui/channels/config/{name}/test checks a token (Telegram: getMe)
 // with the typed token, else the saved one; the draft is never saved.
-export async function testChannelConfig(name: string, token?: string): Promise<ChannelTestResult> {
+export async function testChannelConfig(name: string, token?: string, appId?: string): Promise<ChannelTestResult> {
+  const body: { token?: string; appId?: string } = {};
+  if (token) body.token = token;
+  if (appId) body.appId = appId;
   const resp = await fetch("channels/config/" + encodeURIComponent(name) + "/test", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(token ? { token } : {}),
+    body: JSON.stringify(body),
   });
   if (!resp.ok) throw await requestError(resp);
   return resp.json();

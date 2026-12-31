@@ -109,7 +109,7 @@ func TestWebChannelsListRedacts(t *testing.T) {
 			t.Errorf("%+v", v)
 		}
 	}
-	if !slices.Equal(names, []string{"telegram", "weixin"}) {
+	if !slices.Equal(names, []string{"telegram", "feishu", "weixin"}) {
 		t.Errorf("names = %v", names)
 	}
 	tg := channelByName(t, list, "telegram")
@@ -130,7 +130,7 @@ func TestNamedWeixinWebChannelHelpers(t *testing.T) {
 		"weixin.dev":  json.RawMessage(`{"enabled":false}`),
 		"other":       json.RawMessage(`{"enabled":true}`),
 	}
-	if got, want := configurableChannelNames(sections), []string{"telegram", "weixin", "weixin.dev", "weixin.work"}; !slices.Equal(got, want) {
+	if got, want := configurableChannelNames(sections), []string{"telegram", "feishu", "weixin", "weixin.dev", "weixin.work"}; !slices.Equal(got, want) {
 		t.Fatalf("configurableChannelNames = %v, want %v", got, want)
 	}
 	base := filepath.Join(t.TempDir(), "state", "weixin")
@@ -520,5 +520,54 @@ func TestWebChannelsTestTelegram(t *testing.T) {
 	}
 	if _, err = s.TestChannelConfig(ctx, "websocket", websocket.ChannelConfigTest{}); !errors.Is(err, websocket.ErrChannelNotConfigurable) {
 		t.Errorf("websocket: %v", err)
+	}
+}
+
+func TestWebChannelsFeishuUpdateAndTest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["app_id"] == "cli_good" && body["app_secret"] == "sec_good" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 7200})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 10014, "msg": "invalid app_secret"})
+	}))
+	defer srv.Close()
+
+	path := writeSettingsConfig(t)
+	s := runningChannels(t, path, nil)
+	s.client = srv.Client()
+
+	// Save Feishu config via PATCH.
+	v, err := s.UpdateChannelConfig("feishu", websocket.ChannelConfigPatch{
+		Enabled:        ptr(true),
+		AppID:          ptr("cli_good"),
+		Token:          ptr("sec_good"),
+		APIBase:        ptr(srv.URL),
+		GroupPolicy:    ptr("open"),
+		ReplyToMessage: ptr(true),
+		AllowFrom:      &[]string{"ou_alice"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateChannelConfig(feishu): %v", err)
+	}
+	if !v.Present || !v.Enabled || v.AppID != "cli_good" || !v.HasToken || v.TokenHint == "" || !v.TestSupported || !v.RestartRequired {
+		t.Errorf("feishu view = %+v", v)
+	}
+	sec := fileSection(t, path, "feishu")
+	if sec["appId"] != "cli_good" || sec["appSecret"] != "sec_good" {
+		t.Errorf("saved feishu section = %v", sec)
+	}
+
+	// Test saved credentials succeed, bad draft secret is rejected.
+	ctx := context.Background()
+	res, err := s.TestChannelConfig(ctx, "feishu", websocket.ChannelConfigTest{})
+	if err != nil || !res.OK || res.Status != websocket.ChannelTestOK {
+		t.Errorf("test saved feishu = %+v, %v", res, err)
+	}
+	res, err = s.TestChannelConfig(ctx, "feishu", websocket.ChannelConfigTest{Token: ptr("sec_bad")})
+	if err != nil || res.OK || res.Status != websocket.ChannelTestRejected {
+		t.Errorf("test bad feishu = %+v, %v", res, err)
 	}
 }
