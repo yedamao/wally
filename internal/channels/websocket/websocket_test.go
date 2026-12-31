@@ -534,11 +534,19 @@ func TestHistoryOnConnect(t *testing.T) {
 		want   []HistoryMessage
 	}{
 		{"stored chat", store, "?chat_id=old-chat", []HistoryMessage{
-			{"user", "what time is it?"},
-			{"assistant", "Checking again."},
-			{"assistant", "It is noon."},
-			{"user", "thanks"},
-			{"assistant", "You're welcome."},
+			{Role: "user", Content: "what time is it?"},
+			{
+				Role:    "assistant",
+				Content: "Checking again.",
+				Tools:   []bus.ToolEvent{{ID: "c1", Name: "clock", Hint: "clock", Status: "done", Output: "12:00"}},
+			},
+			{
+				Role:    "assistant",
+				Content: "It is noon.",
+				Tools:   []bus.ToolEvent{{ID: "c2", Name: "clock", Hint: "clock", Status: "done", Output: "12:00"}},
+			},
+			{Role: "user", Content: "thanks"},
+			{Role: "assistant", Content: "You're welcome."},
 		}},
 		{"new chat id", store, "", []HistoryMessage{}},
 		{"unknown chat id", store, "?chat_id=never-seen", []HistoryMessage{}},
@@ -560,7 +568,9 @@ func TestHistoryOnConnect(t *testing.T) {
 			if f.Messages == nil {
 				f.Messages = []HistoryMessage{}
 			}
-			if !slices.Equal(f.Messages, tt.want) {
+			if !slices.EqualFunc(f.Messages, tt.want, func(a, b HistoryMessage) bool {
+				return a.Role == b.Role && a.Content == b.Content && slices.Equal(a.Tools, b.Tools)
+			}) {
 				t.Errorf("history = %+v, want %+v", f.Messages, tt.want)
 			}
 			// The connection works as usual afterwards.
@@ -1040,5 +1050,38 @@ func TestButtonsAsText(t *testing.T) {
 	}
 	if f := readFrame(t, conn); f.Type != TypeMessage || f.Content != "Proceed?\n\n[Yes] [No]\n[Cancel]" {
 		t.Errorf("message frame = %+v", f)
+	}
+}
+
+func TestTranscriptReconstructsToolActivity(t *testing.T) {
+	msgs := []providers.Message{
+		{Role: providers.RoleUser, Content: "check repo"},
+		{
+			Role: providers.RoleAssistant,
+			ToolCalls: []providers.ToolCall{
+				{ID: "c1", Name: "exec", Arguments: []byte(`{"command":"git status"}`)},
+				{ID: "c2", Name: "read_file", Arguments: []byte(`{"path":"missing.txt"}`)},
+			},
+		},
+		{Role: providers.RoleTool, ToolCallID: "c1", Name: "exec", Content: "On branch main"},
+		{Role: providers.RoleTool, ToolCallID: "c2", Name: "read_file", Content: "Error: file not found", IsError: true},
+		{Role: providers.RoleAssistant, Content: "Checked the repo."},
+	}
+	got := transcript(msgs, MaxHistoryMessages, MaxHistoryBytes)
+	if len(got) != 2 {
+		t.Fatalf("len(transcript) = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].Role != "user" || got[0].Content != "check repo" || len(got[0].Tools) != 0 {
+		t.Errorf("got[0] = %+v", got[0])
+	}
+	if got[1].Role != "assistant" || got[1].Content != "Checked the repo." || len(got[1].Tools) != 2 {
+		t.Fatalf("got[1] = %+v", got[1])
+	}
+	t0, t1 := got[1].Tools[0], got[1].Tools[1]
+	if t0.ID != "c1" || t0.Name != "exec" || t0.Hint != "$ git status" || t0.Input != "git status" || t0.Output != "On branch main" || t0.Status != "done" {
+		t.Errorf("tool[0] = %+v", t0)
+	}
+	if t1.ID != "c2" || t1.Name != "read_file" || t1.Status != "error" || t1.Error != "Error: file not found" || t1.Output != "Error: file not found" {
+		t.Errorf("tool[1] = %+v", t1)
 	}
 }

@@ -24,6 +24,7 @@ export type Role = "user" | "assistant";
 export interface HistoryMessage {
   role: string;
   content: string;
+  tools?: ToolEvent[];
 }
 
 export interface ToolEvent {

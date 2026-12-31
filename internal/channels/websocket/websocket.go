@@ -41,6 +41,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/yedamao/wally/internal/agent"
 	"github.com/yedamao/wally/internal/agent/subagent"
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/channels"
@@ -160,8 +161,9 @@ type Frame struct {
 
 // HistoryMessage is one transcript entry in a history frame.
 type HistoryMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string          `json:"role"`
+	Content string          `json:"content"`
+	Tools   []bus.ToolEvent `json:"tools,omitempty"`
 }
 
 // Config is the channels.websocket section.
@@ -776,19 +778,77 @@ func (c *Channel) history(chatID string) ([]HistoryMessage, string, string) {
 }
 
 // transcript keeps the user and assistant messages of msgs with non-empty
-// text, then the newest of those within maxMessages and maxBytes of
-// content; the newest one is kept even when it alone exceeds maxBytes.
+// text — attaching any preceding tool calls and their outputs to the
+// assistant reply — then the newest of those within maxMessages and
+// maxBytes of content; the newest one is kept even when it alone exceeds
+// maxBytes.
 func transcript(msgs []providers.Message, maxMessages, maxBytes int) []HistoryMessage {
 	out := []HistoryMessage{}
-	for _, m := range msgs {
-		if (m.Role != providers.RoleUser && m.Role != providers.RoleAssistant) || strings.TrimSpace(m.Content) == "" {
-			continue
+	var pendingTools []bus.ToolEvent
+	toolIdx := map[string]int{}
+	flushPending := func() {
+		if len(pendingTools) == 0 {
+			return
 		}
-		out = append(out, HistoryMessage{Role: string(m.Role), Content: m.Content})
+		out = append(out, HistoryMessage{Role: string(providers.RoleAssistant), Tools: pendingTools})
+		pendingTools = nil
+		clear(toolIdx)
+	}
+	for _, m := range msgs {
+		switch m.Role {
+		case providers.RoleUser:
+			if strings.TrimSpace(m.Content) == "" {
+				continue
+			}
+			flushPending()
+			out = append(out, HistoryMessage{Role: string(m.Role), Content: m.Content})
+		case providers.RoleAssistant:
+			if strings.TrimSpace(m.Content) != "" {
+				entry := HistoryMessage{Role: string(m.Role), Content: m.Content}
+				if len(pendingTools) > 0 {
+					entry.Tools = pendingTools
+					pendingTools = nil
+					clear(toolIdx)
+				}
+				out = append(out, entry)
+			}
+			for _, tc := range m.ToolCalls {
+				ev := bus.ToolEvent{
+					ID:     tc.ID,
+					Name:   tc.Name,
+					Hint:   agent.ToolHint(tc),
+					Status: "done",
+					Input:  agent.ToolInputPreview(tc),
+				}
+				if tc.ID != "" {
+					toolIdx[tc.ID] = len(pendingTools)
+				}
+				pendingTools = append(pendingTools, ev)
+			}
+		case providers.RoleTool:
+			idx, ok := toolIdx[m.ToolCallID]
+			if !ok {
+				continue
+			}
+			pendingTools[idx].Output = agent.ToolOutputPreview(m.Content)
+			if m.IsError {
+				pendingTools[idx].Status = "error"
+				pendingTools[idx].Error = agent.ToolErrorSummary(m.Content)
+			}
+		}
+	}
+	flushPending()
+
+	entryBytes := func(h HistoryMessage) int {
+		n := len(h.Content)
+		for _, t := range h.Tools {
+			n += len(t.Hint) + len(t.Input) + len(t.Output) + len(t.Error)
+		}
+		return n
 	}
 	start, size := len(out), 0
 	for start > 0 && len(out)-start < maxMessages {
-		size += len(out[start-1].Content)
+		size += entryBytes(out[start-1])
 		if size > maxBytes && start < len(out) {
 			break
 		}
@@ -998,7 +1058,12 @@ func chatInfo(chatID string, sess *session.Session) (ChatInfo, bool) {
 	if len(msgs) == 0 {
 		return info, false
 	}
-	info.Preview = shorten(msgs[len(msgs)-1].Content, maxPreviewRunes)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if strings.TrimSpace(msgs[i].Content) != "" {
+			info.Preview = shorten(msgs[i].Content, maxPreviewRunes)
+			break
+		}
+	}
 	if info.Title != "" {
 		return info, true
 	}

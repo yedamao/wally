@@ -107,7 +107,30 @@ export function reduce(t: Transcript, a: Action): Transcript {
       // anything shown before, including a reply that raced it.
       let next: Transcript = { ...emptyTranscript, nextId: t.nextId };
       for (const m of a.messages) {
-        if (m.role === "user" || m.role === "assistant") next = push(next, { kind: m.role, content: m.content });
+        if (m.role === "user") {
+          next = push(next, { kind: "user", content: m.content });
+        } else if (m.role === "assistant") {
+          if (m.tools?.length) {
+            next = push(next, {
+              kind: "tools",
+              content: "",
+              streaming: false,
+              tools: m.tools.map((ev) => ({
+                id: ev.id,
+                name: ev.name,
+                hint: ev.hint,
+                status: ev.status,
+                ...(ev.duration_ms !== undefined ? { durationMs: ev.duration_ms } : {}),
+                ...(ev.input !== undefined ? { input: ev.input } : {}),
+                ...(ev.output !== undefined ? { output: ev.output } : {}),
+                ...(ev.error !== undefined ? { error: ev.error } : {}),
+              })),
+            });
+          }
+          if (m.content) {
+            next = push(next, { kind: "assistant", content: m.content });
+          }
+        }
       }
       return next;
     }
