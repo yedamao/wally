@@ -97,7 +97,9 @@ func TestGatewayWebUIRoundTrip(t *testing.T) {
 		t.Fatalf("resumed hello = %+v", h)
 	}
 	want := []wschan.HistoryMessage{{Role: "user", Content: "hello"}, {Role: "assistant", Content: "echo: hello"}}
-	if h := readWSFrame(t, ctx, again); h.Type != wschan.TypeHistory || !slices.Equal(h.Messages, want) {
+	if h := readWSFrame(t, ctx, again); h.Type != wschan.TypeHistory || !slices.EqualFunc(h.Messages, want, func(a, b wschan.HistoryMessage) bool {
+		return a.Role == b.Role && a.Content == b.Content && slices.Equal(a.Tools, b.Tools)
+	}) {
 		t.Errorf("resumed history = %+v, want %+v", h, want)
 	}
 	again.Close(websocket.StatusNormalClosure, "")

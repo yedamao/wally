@@ -18,6 +18,25 @@ const (
 	maxChunkSize = 4000
 )
 
+// ErrCredentialsRejected is returned by CheckCredentials when Feishu
+// rejects the appId or appSecret.
+var ErrCredentialsRejected = errors.New("feishu credentials rejected")
+
+// CheckCredentials verifies cfg.AppID and cfg.AppSecret by requesting a
+// tenant_access_token from the Feishu/Lark Open Platform.
+func CheckCredentials(ctx context.Context, cfg Config, hc *http.Client) error {
+	c := newClient(cfg, hc)
+	_, err := c.tenantToken(ctx, true)
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.authRejected() {
+			return fmt.Errorf("%w: %v", ErrCredentialsRejected, ae)
+		}
+		return err
+	}
+	return nil
+}
+
 type apiError struct {
 	Code    int
 	Message string

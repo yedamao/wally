@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yedamao/wally/internal/channels/feishu"
 	"github.com/yedamao/wally/internal/channels/telegram"
 	"github.com/yedamao/wally/internal/channels/websocket"
 	"github.com/yedamao/wally/internal/channels/weixin"
@@ -41,21 +42,22 @@ const (
 // configurableChannels are the channels the WebUI can configure, in page
 // order. The websocket channel is left out: its secrets would be shown
 // to the page they protect.
-var configurableChannels = []string{telegram.Name, weixin.Name}
+var configurableChannels = []string{telegram.Name, feishu.Name, weixin.Name}
 
 func configurableChannelNames(sections map[string]json.RawMessage) []string {
 	names := slices.Clone(configurableChannels)
+	base := len(names)
 	for name := range sections {
 		if weixin.IsName(name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
-	slices.Sort(names[2:])
+	slices.Sort(names[base:])
 	return names
 }
 
 func isConfigurableChannel(name string) bool {
-	return name == telegram.Name || weixin.IsName(name)
+	return name == telegram.Name || name == feishu.Name || weixin.IsName(name)
 }
 
 // webChannels is the WebUI's channel configuration store
@@ -161,12 +163,15 @@ func (s *webChannels) UpdateChannelConfig(name string, p websocket.ChannelConfig
 }
 
 // TestChannelConfig implements websocket.ChannelConfigStore: Telegram's
-// token is checked with getMe; WeChat has no probe short of the login.
+// token is checked with getMe; Feishu's appId/appSecret are checked via
+// tenant_access_token; WeChat has no probe short of the login.
 func (s *webChannels) TestChannelConfig(ctx context.Context, name string, t websocket.ChannelConfigTest) (websocket.ChannelTestResult, error) {
 	switch {
 	case weixin.IsName(name):
 		return websocket.ChannelTestResult{Status: websocket.ChannelTestUnsupported,
 			Message: fmt.Sprintf("WeChat cannot be tested from here; run 'wally channels login %s' to log in and check the account.", name)}, nil
+	case name == feishu.Name:
+		return s.testFeishu(ctx, t)
 	case name == telegram.Name:
 	default:
 		return websocket.ChannelTestResult{}, websocket.ErrChannelNotConfigurable
@@ -225,6 +230,65 @@ func (s *webChannels) TestChannelConfig(ctx context.Context, name string, t webs
 	return websocket.ChannelTestResult{OK: true, Status: websocket.ChannelTestOK, Message: msg}, nil
 }
 
+func (s *webChannels) testFeishu(ctx context.Context, t websocket.ChannelConfigTest) (websocket.ChannelTestResult, error) {
+	var draftSecret, draftAppID string
+	if t.Token != nil {
+		tok, err := checkChannelToken(feishu.Name, *t.Token)
+		if err != nil {
+			return websocket.ChannelTestResult{}, fmt.Errorf("%w: %v", websocket.ErrInvalidChannelConfig, err)
+		}
+		draftSecret = tok
+	}
+	if t.AppID != nil {
+		draftAppID = strings.TrimSpace(*t.AppID)
+	}
+	sections, err := s.load()
+	if err != nil {
+		return websocket.ChannelTestResult{}, err
+	}
+	raw, ok := sections[feishu.Name]
+	if !ok {
+		raw = json.RawMessage(`{}`)
+	}
+	getenv := func(k string) string {
+		if k == feishu.EnvAppID && draftAppID != "" {
+			return draftAppID
+		}
+		if k == feishu.EnvAppSecret && draftSecret != "" {
+			return draftSecret
+		}
+		if s.getenv != nil {
+			return s.getenv(k)
+		}
+		return ""
+	}
+	var head struct {
+		AppID     string `json:"appId"`
+		AppSecret string `json:"appSecret"`
+	}
+	json.Unmarshal(raw, &head)
+	hasID := strings.TrimSpace(getenv(feishu.EnvAppID)) != "" || strings.TrimSpace(head.AppID) != ""
+	hasSecret := strings.TrimSpace(getenv(feishu.EnvAppSecret)) != "" || strings.TrimSpace(head.AppSecret) != ""
+	if !hasID || !hasSecret {
+		return websocket.ChannelTestResult{Status: websocket.ChannelTestNotConfigured, Message: "App ID and App Secret are required to test Feishu."}, nil
+	}
+	cfg, err := feishu.ParseConfig(raw, getenv)
+	if err != nil {
+		return websocket.ChannelTestResult{}, fmt.Errorf("%w: %v", websocket.ErrInvalidChannelConfig, scrubSecret(err.Error(), cfg.AppSecret, draftSecret, head.AppSecret))
+	}
+	ctx, cancel := context.WithTimeout(ctx, channelTestTimeout)
+	defer cancel()
+	err = feishu.CheckCredentials(ctx, cfg, s.client)
+	switch {
+	case errors.Is(err, feishu.ErrCredentialsRejected):
+		return websocket.ChannelTestResult{Status: websocket.ChannelTestRejected, Message: "Feishu rejected the App ID or App Secret."}, nil
+	case err != nil:
+		return websocket.ChannelTestResult{Status: websocket.ChannelTestError,
+			Message: "Cannot reach Feishu Open Platform: " + scrubSecret(err.Error(), cfg.AppSecret, draftSecret, head.AppSecret)}, nil
+	}
+	return websocket.ChannelTestResult{OK: true, Status: websocket.ChannelTestOK, Message: "Feishu accepted the App ID and App Secret."}, nil
+}
+
 // ClearChannelLogin implements websocket.ChannelConfigStore: it removes
 // WeChat's account.json (where the section's stateDir puts it), nothing
 // else.
@@ -279,15 +343,19 @@ func channelChanges(name string, p websocket.ChannelConfigPatch) (map[string]any
 	if p.Enabled != nil {
 		set["enabled"] = *p.Enabled
 	}
+	tokenKey := "token"
+	if name == feishu.Name {
+		tokenKey = "appSecret"
+	}
 	switch {
 	case p.ClearToken:
-		del = append(del, "token")
+		del = append(del, tokenKey)
 	case p.Token != nil:
 		tok, err := checkChannelToken(name, *p.Token)
 		if err != nil {
 			return nil, nil, err
 		}
-		set["token"] = tok
+		set[tokenKey] = tok
 	}
 	if p.AllowFrom != nil {
 		list, err := checkAllowFrom(*p.AllowFrom)
@@ -297,6 +365,9 @@ func channelChanges(name string, p websocket.ChannelConfigPatch) (map[string]any
 		set["allowFrom"] = list
 	}
 	if p.PollTimeout != nil {
+		if name == feishu.Name {
+			return nil, nil, fmt.Errorf("pollTimeout is not a %s setting", name)
+		}
 		switch n := *p.PollTimeout; {
 		case n < 0 || n > 3600:
 			return nil, nil, fmt.Errorf("pollTimeout must be between 0 and 3600 seconds")
@@ -309,7 +380,11 @@ func channelChanges(name string, p websocket.ChannelConfigPatch) (map[string]any
 	other := func(field string) error {
 		return fmt.Errorf("%s is not a %s setting", field, name)
 	}
-	if name == telegram.Name {
+	switch {
+	case name == telegram.Name:
+		if p.AppID != nil {
+			return nil, nil, other("appId")
+		}
 		if p.BaseURL != nil {
 			return nil, nil, other("baseUrl")
 		}
@@ -336,7 +411,44 @@ func channelChanges(name string, p websocket.ChannelConfigPatch) (map[string]any
 		if p.InlineKeyboards != nil {
 			set["inlineKeyboards"] = *p.InlineKeyboards
 		}
-	} else {
+	case name == feishu.Name:
+		if p.BaseURL != nil {
+			return nil, nil, other("baseUrl")
+		}
+		if p.RouteTag != nil {
+			return nil, nil, other("routeTag")
+		}
+		if p.InlineKeyboards != nil {
+			return nil, nil, other("inlineKeyboards")
+		}
+		if p.AppID != nil {
+			id := strings.TrimSpace(*p.AppID)
+			if len(id) > maxAllowFromEntry || strings.IndexFunc(id, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+				return nil, nil, fmt.Errorf("appId must be at most %d bytes without spaces", maxAllowFromEntry)
+			}
+			optional("appId", id)
+		}
+		if p.APIBase != nil {
+			b, err := checkAPIBase(*p.APIBase)
+			if err != nil {
+				return nil, nil, err
+			}
+			optional("apiBase", b)
+		}
+		if p.GroupPolicy != nil {
+			g := strings.TrimSpace(*p.GroupPolicy)
+			if g != "" && g != feishu.GroupPolicyMention && g != feishu.GroupPolicyOpen {
+				return nil, nil, fmt.Errorf("groupPolicy must be %q or %q", feishu.GroupPolicyMention, feishu.GroupPolicyOpen)
+			}
+			optional("groupPolicy", g)
+		}
+		if p.ReplyToMessage != nil {
+			set["replyToMessage"] = *p.ReplyToMessage
+		}
+	default:
+		if p.AppID != nil {
+			return nil, nil, other("appId")
+		}
 		if p.APIBase != nil {
 			return nil, nil, other("apiBase")
 		}
@@ -439,6 +551,32 @@ func (s *webChannels) check(name string, raw json.RawMessage) error {
 			}
 		}
 		_, err = telegram.ParseConfig(raw, getenv)
+	case name == feishu.Name:
+		var head struct {
+			Enabled   bool   `json:"enabled"`
+			AppID     string `json:"appId"`
+			AppSecret string `json:"appSecret"`
+		}
+		json.Unmarshal(raw, &head)
+		getenv := s.getenv
+		if !head.Enabled {
+			orig := s.getenv
+			getenv = func(k string) string {
+				if orig != nil {
+					if v := orig(k); v != "" {
+						return v
+					}
+				}
+				if k == feishu.EnvAppID && strings.TrimSpace(head.AppID) == "" {
+					return "cli_placeholder"
+				}
+				if k == feishu.EnvAppSecret && strings.TrimSpace(head.AppSecret) == "" {
+					return "placeholder_secret"
+				}
+				return ""
+			}
+		}
+		_, err = feishu.ParseConfig(raw, getenv)
 	case weixin.IsName(name):
 		_, err = weixin.ParseConfig(raw, s.getenv)
 	}
@@ -465,6 +603,8 @@ func (s *webChannels) view(name string, raw json.RawMessage, present bool) webso
 	// gateway rejects still shows what it holds.
 	var sec struct {
 		Enabled         bool            `json:"enabled"`
+		AppID           string          `json:"appId"`
+		AppSecret       string          `json:"appSecret"`
 		Token           string          `json:"token"`
 		AllowFrom       []any           `json:"allowFrom"`
 		PollTimeout     int             `json:"pollTimeout"`
@@ -479,6 +619,9 @@ func (s *webChannels) view(name string, raw json.RawMessage, present bool) webso
 	}
 	json.Unmarshal(raw, &sec)
 	tok := strings.TrimSpace(sec.Token)
+	if name == feishu.Name {
+		tok = strings.TrimSpace(sec.AppSecret)
+	}
 	v.Enabled = sec.Enabled
 	v.HasToken = tok != ""
 	v.TokenHint = channelTokenHint(name, tok)
@@ -497,6 +640,21 @@ func (s *webChannels) view(name string, raw json.RawMessage, present bool) webso
 		v.InlineKeyboards = sec.InlineKeyboards
 		v.HasProxy = sec.Proxy != ""
 		v.DefaultBase = telegram.DefaultAPIBase
+		v.TestSupported = true
+	case name == feishu.Name:
+		if s.getenv != nil {
+			if s.getenv(feishu.EnvAppID) != "" {
+				v.EnvOverrides = append(v.EnvOverrides, "appId")
+			}
+			if s.getenv(feishu.EnvAppSecret) != "" {
+				v.EnvOverrides = append(v.EnvOverrides, "token")
+			}
+		}
+		v.AppID = strings.TrimSpace(sec.AppID)
+		v.APIBase = sec.APIBase
+		v.GroupPolicy = sec.GroupPolicy
+		v.ReplyToMessage = sec.ReplyToMessage
+		v.DefaultBase = feishu.DefaultAPIBase
 		v.TestSupported = true
 	case weixin.IsName(name):
 		if weixin.TokenFromEnv(s.getenv) != "" {
@@ -567,10 +725,14 @@ func (s *webChannels) differs(name string, saved json.RawMessage, savedOK bool, 
 		return false
 	}
 	parse := func(raw json.RawMessage) (any, error) {
-		if name == telegram.Name {
+		switch {
+		case name == telegram.Name:
 			return telegram.ParseConfig(raw, s.getenv)
+		case name == feishu.Name:
+			return feishu.ParseConfig(raw, s.getenv)
+		default:
+			return weixin.ParseConfig(raw, s.getenv)
 		}
-		return weixin.ParseConfig(raw, s.getenv)
 	}
 	a, errA := parse(saved)
 	b, errB := parse(running)
@@ -633,13 +795,14 @@ func channelTokenHint(name, tok string) string {
 	return apiKeyHint(tok)
 }
 
-// scrubToken removes the token of section raw from s.
+// scrubToken removes the token/appSecret of section raw from s.
 func scrubToken(s string, raw json.RawMessage) string {
 	var head struct {
-		Token string `json:"token"`
+		Token     string `json:"token"`
+		AppSecret string `json:"appSecret"`
 	}
 	json.Unmarshal(raw, &head)
-	return scrubSecret(s, head.Token, strings.TrimSpace(head.Token))
+	return scrubSecret(s, head.Token, strings.TrimSpace(head.Token), head.AppSecret, strings.TrimSpace(head.AppSecret))
 }
 
 // scrubSecret removes every non-empty secret from s.

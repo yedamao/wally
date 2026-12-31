@@ -76,7 +76,8 @@ type ChannelConfigView struct {
 	// default.
 	PollTimeout int `json:"pollTimeout"`
 
-	// Telegram.
+	// Telegram / Feishu.
+	AppID           string `json:"appId,omitempty"`
 	APIBase         string `json:"apiBase,omitempty"`
 	GroupPolicy     string `json:"groupPolicy,omitempty"`
 	ReplyToMessage  bool   `json:"replyToMessage,omitempty"`
@@ -137,6 +138,7 @@ type WeixinLoginView struct {
 // replyToMessage and inlineKeyboards; WeChat takes baseUrl and routeTag.
 type ChannelConfigPatch struct {
 	Enabled         *bool     `json:"enabled"`
+	AppID           *string   `json:"appId"`
 	Token           *string   `json:"token"`
 	ClearToken      bool      `json:"clearToken"`
 	AllowFrom       *[]string `json:"allowFrom"`
@@ -151,7 +153,7 @@ type ChannelConfigPatch struct {
 
 // empty reports that p changes nothing.
 func (p ChannelConfigPatch) empty() bool {
-	return p.Enabled == nil && p.Token == nil && !p.ClearToken && p.AllowFrom == nil && p.PollTimeout == nil &&
+	return p.Enabled == nil && p.AppID == nil && p.Token == nil && !p.ClearToken && p.AllowFrom == nil && p.PollTimeout == nil &&
 		p.APIBase == nil && p.GroupPolicy == nil && p.ReplyToMessage == nil && p.InlineKeyboards == nil && p.BaseURL == nil && p.RouteTag == nil
 }
 
@@ -160,6 +162,7 @@ func (p ChannelConfigPatch) empty() bool {
 // gateway runs). The draft is used once, never saved.
 type ChannelConfigTest struct {
 	Token *string `json:"token"`
+	AppID *string `json:"appId"`
 }
 
 // ChannelTestResult is the answer of POST
