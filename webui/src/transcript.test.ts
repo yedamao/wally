@@ -201,3 +201,41 @@ test("structured tool calls collect into one collapsible trace per turn", () => 
   assert.equal(d.messages[0].streaming, false);
   assert.equal(d.messages[0].tools?.[0].status, "done");
 });
+
+test("history hydrates persisted tool calls before the assistant reply", () => {
+  const t = run({
+    type: "history",
+    messages: [
+      { role: "user", content: "check tests" },
+      {
+        role: "assistant",
+        content: "All tests pass.",
+        tools: [
+          {
+            id: "c1",
+            name: "exec",
+            hint: "$ go test ./...",
+            status: "done",
+            input: "go test ./...",
+            output: "ok ./...",
+          },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(shown(t), [
+    ["user", "check tests", false],
+    ["tools", "", false],
+    ["assistant", "All tests pass.", false],
+  ]);
+  assert.deepEqual(t.messages[1].tools, [
+    {
+      id: "c1",
+      name: "exec",
+      hint: "$ go test ./...",
+      status: "done",
+      input: "go test ./...",
+      output: "ok ./...",
+    },
+  ]);
+});

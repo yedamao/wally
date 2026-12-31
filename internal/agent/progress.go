@@ -166,7 +166,7 @@ func (h *progressHooks) OnToolStart(ctx context.Context, call providers.ToolCall
 		Name:   call.Name,
 		Hint:   hint,
 		Status: "running",
-		Input:  toolInputPreview(call),
+		Input:  ToolInputPreview(call),
 	})
 }
 
@@ -189,16 +189,18 @@ func (h *progressHooks) OnToolEnd(ctx context.Context, call providers.ToolCall, 
 		Hint:       hint,
 		Status:     "done",
 		DurationMS: durMS,
-		Output:     shortenBlock(result.Content, 2400),
+		Output:     ToolOutputPreview(result.Content),
 	}
 	if result.IsError {
 		ev.Status = "error"
-		ev.Error = toolErrorSummary(result.Content)
+		ev.Error = ToolErrorSummary(result.Content)
 	}
 	h.publishTool(ctx, bus.MetaToolEnd, hint, ev)
 }
 
-func toolInputPreview(call providers.ToolCall) string {
+// ToolInputPreview formats a tool call's command or JSON arguments for
+// the WebUI expandable trace card, capped cleanly for the wire.
+func ToolInputPreview(call providers.ToolCall) string {
 	if len(call.Arguments) == 0 {
 		return ""
 	}
@@ -223,6 +225,11 @@ func toolInputPreview(call providers.ToolCall) string {
 	return shortenBlock(strings.TrimSpace(string(call.Arguments)), 2000)
 }
 
+// ToolOutputPreview trims and caps a tool's output for the WebUI trace card.
+func ToolOutputPreview(out string) string {
+	return shortenBlock(out, 2400)
+}
+
 func shortenBlock(s string, maxRunes int) string {
 	s = strings.TrimSpace(s)
 	r := []rune(s)
@@ -232,7 +239,8 @@ func shortenBlock(s string, maxRunes int) string {
 	return strings.TrimRight(string(r[:maxRunes-1]), " \t\n") + "…"
 }
 
-func toolErrorSummary(out string) string {
+// ToolErrorSummary returns a short single-line summary of a tool error.
+func ToolErrorSummary(out string) string {
 	line := oneLine(out)
 	return shorten(line, 160)
 }
