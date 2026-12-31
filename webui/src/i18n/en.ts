@@ -91,6 +91,7 @@ export const en = {
     cancelReply: "Cancel reply",
     dropFiles: "Drop files to attach",
     commandsLabel: "Slash commands",
+    skillBadge: "skill",
     commands: {
       new: "Start a fresh conversation",
       compact: "Summarize conversation into memory",
