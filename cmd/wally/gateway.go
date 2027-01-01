@@ -429,9 +429,11 @@ func (a *app) channelRegistry(configPath, host string, ws *security.Workspace, s
 	store := pairing.NewStore(pairing.PathFor(configPath))
 	builtins := map[string]channels.Factory{
 		feishu.Name: feishu.Factory(feishu.Options{
-			Getenv:    a.getenv,
-			Pairing:   store,
-			Workspace: ws.Root,
+			Getenv:      a.getenv,
+			Pairing:     store,
+			Workspace:   ws.Root,
+			SSRF:        ssrf,
+			Transcriber: transcriber,
 		}),
 		telegram.Name: telegram.Factory(telegram.Options{
 			Getenv:      a.getenv,

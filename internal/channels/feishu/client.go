@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"sync"
@@ -192,43 +193,70 @@ func (c *client) sendCard(ctx context.Context, chatID, replyTo, markdown string)
 			},
 		},
 	})
+	return c.sendMessage(ctx, chatID, replyTo, "interactive", string(card))
+}
+
+func (c *client) sendImage(ctx context.Context, chatID, replyTo, imageKey string) error {
+	content, _ := json.Marshal(map[string]string{"image_key": imageKey})
+	return c.sendMessage(ctx, chatID, replyTo, "image", string(content))
+}
+
+func (c *client) sendFile(ctx context.Context, chatID, replyTo, fileKey string) error {
+	content, _ := json.Marshal(map[string]string{"file_key": fileKey})
+	return c.sendMessage(ctx, chatID, replyTo, "file", string(content))
+}
+
+func (c *client) sendMessage(ctx context.Context, chatID, replyTo, msgType, content string) error {
 	var endpoint string
 	var payload map[string]any
 	if replyTo != "" {
 		endpoint = c.apiBase + "/open-apis/im/v1/messages/" + url.PathEscape(replyTo) + "/reply"
 		payload = map[string]any{
-			"msg_type": "interactive",
-			"content":  string(card),
+			"msg_type": msgType,
+			"content":  content,
 		}
 	} else {
 		endpoint = c.apiBase + "/open-apis/im/v1/messages?receive_id_type=chat_id"
 		payload = map[string]any{
 			"receive_id": chatID,
-			"msg_type":   "interactive",
-			"content":    string(card),
+			"msg_type":   msgType,
+			"content":    content,
 		}
 	}
 	body, _ := json.Marshal(payload)
+	_, err := c.doAuthedJSON(ctx, http.MethodPost, endpoint, body)
+	return err
+}
 
+// doAuthedJSON executes a JSON request with tenant_access_token auth,
+// refreshing the token once if Feishu reports it expired, and returns the
+// raw response body on code == 0.
+func (c *client) doAuthedJSON(ctx context.Context, method, endpoint string, body []byte) ([]byte, error) {
 	for attempt := range 2 {
 		tok, err := c.tenantToken(ctx, attempt > 0)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		var bodyReader io.Reader
+		if body != nil {
+			bodyReader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if rerr != nil {
-			return rerr
+			return nil, rerr
 		}
 		var res struct {
 			Code int    `json:"code"`
@@ -236,18 +264,222 @@ func (c *client) sendCard(ctx context.Context, chatID, replyTo, markdown string)
 		}
 		if err := json.Unmarshal(raw, &res); err != nil {
 			if resp.StatusCode >= 400 {
-				return &apiError{Status: resp.StatusCode, Message: string(raw)}
+				return nil, &apiError{Status: resp.StatusCode, Message: string(raw)}
 			}
-			return nil
+			return raw, nil
 		}
 		if res.Code == 0 {
-			return nil
+			return raw, nil
 		}
 		ae := &apiError{Code: res.Code, Message: res.Msg, Status: resp.StatusCode}
 		if ae.tokenExpired() && attempt == 0 {
 			continue
 		}
-		return ae
+		return nil, ae
 	}
-	return errors.New("feishu: send failed")
+	return nil, errors.New("feishu: request failed")
+}
+
+// downloadResource fetches an inbound image or file attached to messageID
+// (GET /open-apis/im/v1/messages/:message_id/resources/:file_key?type=...).
+func (c *client) downloadResource(ctx context.Context, messageID, fileKey, resourceType string, maxBytes int64) ([]byte, string, error) {
+	endpoint := fmt.Sprintf("%s/open-apis/im/v1/messages/%s/resources/%s?type=%s",
+		c.apiBase, url.PathEscape(messageID), url.PathEscape(fileKey), url.QueryEscape(resourceType))
+	for attempt := range 2 {
+		tok, err := c.tenantToken(ctx, attempt > 0)
+		if err != nil {
+			return nil, "", err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, "", rerr
+		}
+		if resp.StatusCode >= 400 {
+			var res struct {
+				Code int    `json:"code"`
+				Msg  string `json:"msg"`
+			}
+			if json.Unmarshal(data, &res) == nil && res.Code != 0 {
+				ae := &apiError{Code: res.Code, Message: res.Msg, Status: resp.StatusCode}
+				if ae.tokenExpired() && attempt == 0 {
+					continue
+				}
+				return nil, "", ae
+			}
+			return nil, "", &apiError{Status: resp.StatusCode, Message: string(data)}
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, "", fmt.Errorf("%w (limit %d bytes)", errTooLarge, maxBytes)
+		}
+		return data, resp.Header.Get("Content-Type"), nil
+	}
+	return nil, "", errors.New("feishu: resource download failed")
+}
+
+// getMessage fetches one message by ID (used to resolve quoted parent_id
+// messages).
+func (c *client) getMessage(ctx context.Context, messageID string) (msgType, content string, err error) {
+	endpoint := c.apiBase + "/open-apis/im/v1/messages/" + url.PathEscape(messageID)
+	raw, err := c.doAuthedJSON(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", "", err
+	}
+	var res struct {
+		Data struct {
+			Items []struct {
+				MsgType string `json:"msg_type"`
+				Body    struct {
+					Content string `json:"content"`
+				} `json:"body"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", "", err
+	}
+	if len(res.Data.Items) == 0 {
+		return "", "", errors.New("feishu: message not found")
+	}
+	return res.Data.Items[0].MsgType, res.Data.Items[0].Body.Content, nil
+}
+
+// addReaction attaches an emoji reaction (such as "Typing") to messageID
+// and returns the reaction_id so it can be removed when the reply is sent.
+func (c *client) addReaction(ctx context.Context, messageID, emojiType string) (string, error) {
+	endpoint := c.apiBase + "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "/reactions"
+	body, _ := json.Marshal(map[string]any{
+		"reaction_type": map[string]string{"emoji_type": emojiType},
+	})
+	raw, err := c.doAuthedJSON(ctx, http.MethodPost, endpoint, body)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Data struct {
+			ReactionID string `json:"reaction_id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", err
+	}
+	return res.Data.ReactionID, nil
+}
+
+// deleteReaction removes a reaction previously added by the bot.
+func (c *client) deleteReaction(ctx context.Context, messageID, reactionID string) error {
+	endpoint := fmt.Sprintf("%s/open-apis/im/v1/messages/%s/reactions/%s",
+		c.apiBase, url.PathEscape(messageID), url.PathEscape(reactionID))
+	_, err := c.doAuthedJSON(ctx, http.MethodDelete, endpoint, nil)
+	return err
+}
+
+// uploadImage uploads an image via POST /open-apis/im/v1/images and returns
+// its image_key.
+func (c *client) uploadImage(ctx context.Context, filename string, data []byte) (string, error) {
+	raw, err := c.uploadMultipart(ctx, c.apiBase+"/open-apis/im/v1/images",
+		map[string]string{"image_type": "message"}, "image", filename, data)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Data struct {
+			ImageKey string `json:"image_key"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.Data.ImageKey == "" {
+		return "", errors.New("feishu: upload image returned no image_key")
+	}
+	return res.Data.ImageKey, nil
+}
+
+// uploadFile uploads a file via POST /open-apis/im/v1/files and returns its
+// file_key.
+func (c *client) uploadFile(ctx context.Context, fileType, filename string, data []byte) (string, error) {
+	raw, err := c.uploadMultipart(ctx, c.apiBase+"/open-apis/im/v1/files",
+		map[string]string{"file_type": fileType, "file_name": filename}, "file", filename, data)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Data struct {
+			FileKey string `json:"file_key"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || res.Data.FileKey == "" {
+		return "", errors.New("feishu: upload file returned no file_key")
+	}
+	return res.Data.FileKey, nil
+}
+
+func (c *client) uploadMultipart(ctx context.Context, endpoint string, fields map[string]string, fileField, filename string, data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			return nil, err
+		}
+	}
+	fw, err := mw.CreateFormFile(fileField, filename)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := fw.Write(data); err != nil {
+		return nil, err
+	}
+	if err := mw.Close(); err != nil {
+		return nil, err
+	}
+	contentType := mw.FormDataContentType()
+	payload := buf.Bytes()
+
+	for attempt := range 2 {
+		tok, err := c.tenantToken(ctx, attempt > 0)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", contentType)
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		var res struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+		}
+		if err := json.Unmarshal(raw, &res); err != nil {
+			if resp.StatusCode >= 400 {
+				return nil, &apiError{Status: resp.StatusCode, Message: string(raw)}
+			}
+			return raw, nil
+		}
+		if res.Code == 0 {
+			return raw, nil
+		}
+		ae := &apiError{Code: res.Code, Message: res.Msg, Status: resp.StatusCode}
+		if ae.tokenExpired() && attempt == 0 {
+			continue
+		}
+		return nil, ae
+	}
+	return nil, errors.New("feishu: multipart upload failed")
 }

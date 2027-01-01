@@ -84,7 +84,10 @@ public webhook URL or reverse proxy is needed.
 2. Under **Permissions**, grant:
    - `im:message` (send/receive messages)
    - `im:message.p2p_msg:readonly` (direct messages)
-   - `im:message.group_at_msg:readonly` (group @-mentions)
+   - `im:message.group_at_msg:readonly` (group @-mentions; or `im:message.group_msg` for `groupPolicy: "open"`)
+   - `im:message:send_as_bot` (send replies, images, and files)
+   - `im:resource` (download inbound images/files/audio and upload outbound attachments)
+   - `im:message.reactions:write_only` *(optional)* — enables the `Typing` reaction while Wally is working on a reply
 3. Under **Events & Callbacks → Event Configuration**, choose **Receive events
    through persistent connection (WebSocket)** and subscribe to
    `im.message.receive_v1`.
@@ -110,6 +113,17 @@ Only `enabled`, `appId` (or `WALLY_FEISHU_APP_ID`), and `appSecret` (or
 for international Lark. With an empty `allowFrom`, DM strangers receive a
 10-minute pairing code (`wally pairing approve <code>`). Replies are delivered
 as Feishu schema-2.0 interactive Markdown cards.
+
+- **Media, files, voice & replies:** inbound images (including images embedded
+  in rich-text `post` messages), files (PDF, DOCX, etc.), audio, and videos are
+  downloaded to `<workspace>/media/feishu/`. Images are attached directly for
+  vision models; audio is transcribed via Whisper when `providers.openai.apiKey`
+  is configured. Replies to earlier messages (`parent_id`) fetch and include the
+  quoted message context. Outbound files from `generate_image` or the `message`
+  tool upload via `/open-apis/im/v1/images` (images ≤ 10 MB) or
+  `/open-apis/im/v1/files` (other files ≤ 30 MB, SSRF-checked for remote URLs).
+- **Typing feedback:** Wally adds a `Typing` emoji reaction to the triggering
+  message while processing and removes it once the reply is sent.
 
 ---
 
