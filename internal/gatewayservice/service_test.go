@@ -549,8 +549,19 @@ func TestServiceRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCommand := []string{"launchctl", "kickstart", "-k", target}
-	if !reflect.DeepEqual(res.Commands, [][]string{wantCommand}) || !reflect.DeepEqual(f.cmds, []string{"launchctl print " + target, strings.Join(wantCommand, " ")}) {
+	plist := in.plistPath("ai.wally.gateway")
+	wantCommands := [][]string{
+		{"launchctl", "bootout", target},
+		{"launchctl", "bootstrap", "gui/501", plist},
+		{"launchctl", "kickstart", target},
+	}
+	wantRan := []string{
+		"launchctl print " + target,
+		"launchctl bootout " + target,
+		"launchctl bootstrap gui/501 " + plist,
+		"launchctl kickstart " + target,
+	}
+	if !reflect.DeepEqual(res.Commands, wantCommands) || !reflect.DeepEqual(f.cmds, wantRan) {
 		t.Errorf("launchd restart commands %v, ran %v", res.Commands, f.cmds)
 	}
 

@@ -96,8 +96,19 @@ func TestGatewayServiceDryRun(t *testing.T) {
 	if code := s.run("gateway", "uninstall-service", "--dry-run"); code != 0 || !strings.Contains(s.stdout.String(), "launchctl bootout gui/501/ai.wally.gateway") {
 		t.Errorf("uninstall dry run %d:\n%s", code, s.stdout)
 	}
-	if code := s.run("gateway", "service", "restart", "--dry-run"); code != 0 || !strings.Contains(s.stdout.String(), "launchctl kickstart -k gui/501/ai.wally.gateway") {
+	if code := s.run("gateway", "service", "restart", "--dry-run"); code != 0 {
 		t.Errorf("restart dry run %d:\n%s", code, s.stdout)
+	} else {
+		out := s.stdout.String()
+		for _, want := range []string{
+			"launchctl bootout gui/501/ai.wally.gateway",
+			"launchctl bootstrap gui/501 ",
+			"launchctl kickstart gui/501/ai.wally.gateway",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("restart dry run missing %q:\n%s", want, out)
+			}
+		}
 	}
 	if len(s.cmds) != 0 {
 		t.Errorf("dry runs ran %v", s.cmds)
