@@ -33,7 +33,7 @@ its instructions by writing `<workspace>/prompts/dream.md`.
 - The cursor moves only if the turn finishes normally; a failed or interrupted
   run exits with status 1 and retries the same entries next time.
 - Changed memory files are committed with `git` as `dream: <timestamp>`
-  (author `nanobot`), listing changed files in the body. A workspace not in a
+  (author `wally`), listing changed files in the body. A workspace not in a
   repository gets one with a `.gitignore` versioning only long-term memory; a
   workspace inside another repository is not committed to; without `git` on
   `PATH` the step is skipped. Only memory paths are committed, never anything

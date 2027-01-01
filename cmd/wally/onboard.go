@@ -60,7 +60,7 @@ Next steps:
   1. Add an API key to %s, for example:
        "providers": {"anthropic": {"apiKey": "sk-ant-..."}}
      or export %s.
-  2. Chat: nanobot agent -m "Hello!"
+  2. Chat: wally agent -m "Hello!"
 `, path, config.EnvKeyName("anthropic"))
 	return nil
 }

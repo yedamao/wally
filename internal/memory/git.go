@@ -21,7 +21,7 @@ const DefaultGitTimeout = 30 * time.Second
 // dreamGitignore is written when Dream creates the workspace repository,
 // like nanobot's GitStore: only long-term memory is versioned, never
 // history.jsonl, the cursor or the rest of the workspace.
-const dreamGitignore = `# Written by nanobot dream: only long-term memory is versioned.
+const dreamGitignore = `# Written by wally dream: only long-term memory is versioned.
 /*
 !/.gitignore
 !/SOUL.md
@@ -102,7 +102,7 @@ func (g *gitStore) commit(ctx context.Context, paths []string, message string) (
 	// the commit as the bot's, and works where none is configured. Hooks
 	// and signing are skipped: this runs unattended.
 	args := []string{
-		"-c", "user.name=nanobot", "-c", "user.email=nanobot@dream", "-c", "commit.gpgSign=false",
+		"-c", "user.name=wally", "-c", "user.email=wally@dream", "-c", "commit.gpgSign=false",
 		"commit", "--quiet", "--no-verify", "-m", message, "--",
 	}
 	if _, err := g.run(ctx, bin, append(args, stage...)...); err != nil {

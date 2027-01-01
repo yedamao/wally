@@ -100,7 +100,7 @@ func TestChannelsLoginWeixinAndGateway(t *testing.T) {
 		}
 		return e.stdout.String()
 	}
-	if out := statusOf(); !strings.Contains(out, "weixin (enabled, not logged in (run 'nanobot channels login weixin'))") {
+	if out := statusOf(); !strings.Contains(out, "weixin (enabled, not logged in (run 'wally channels login weixin'))") {
 		t.Errorf("status before login:\n%s", out)
 	}
 
@@ -171,7 +171,7 @@ func TestGatewayWeixinNotLoggedIn(t *testing.T) {
 		c.Channels["weixin"] = json.RawMessage(`{"enabled": true}`)
 	})
 	g := startGateway(t, e, nil)
-	if !strings.Contains(e.stdout.String(), "Channels: none running") || !strings.Contains(e.stderr.String(), "nanobot channels login weixin") {
+	if !strings.Contains(e.stdout.String(), "Channels: none running") || !strings.Contains(e.stderr.String(), "wally channels login weixin") {
 		t.Errorf("stdout:\n%s\nstderr:\n%s", e.stdout, e.stderr)
 	}
 	g.cancel()

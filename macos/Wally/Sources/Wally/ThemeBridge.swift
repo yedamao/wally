@@ -67,7 +67,7 @@ final class ThemeBridge: NSObject, WKScriptMessageHandler {
             var t = document.documentElement.getAttribute("data-theme");
             if (t === "light" || t === "dark") return t;
             try {
-              var pref = localStorage.getItem("nanobot.theme");
+              var pref = localStorage.getItem("wally.theme");
               if (pref === "light" || pref === "dark") return pref;
             } catch (e) {}
             return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";

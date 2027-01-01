@@ -215,7 +215,7 @@ type part struct {
 
 func (d *delivery) clientID(i int) string {
 	sum := sha256.Sum256([]byte(d.id + ":" + d.parts[i].label))
-	return "nanobot-" + hex.EncodeToString(sum[:])[:20]
+	return "wally-" + hex.EncodeToString(sum[:])[:20]
 }
 
 // replyParts returns the parts of a reply: media first, then the text
@@ -310,7 +310,7 @@ func (c *Channel) Start(ctx context.Context) error {
 	}
 	acct, ok := chooseAccount(c.cfg, st)
 	if !ok {
-		return fmt.Errorf("weixin: not logged in; run 'nanobot channels login %s' (or set channels.%s.token or %s)", c.name, c.name, EnvToken)
+		return fmt.Errorf("weixin: not logged in; run 'wally channels login %s' (or set channels.%s.token or %s)", c.name, c.name, EnvToken)
 	}
 	c.useAccount(acct)
 	c.started = true
@@ -468,7 +468,7 @@ func (c *Channel) awaitLogin(ctx context.Context) bool {
 	stale := c.acct.token
 	c.authRequired = true
 	c.mu.Unlock()
-	c.log.Error(fmt.Sprintf("weixin: the login expired; run 'nanobot channels login %s --force' (polling resumes once it succeeds)", c.name))
+	c.log.Error(fmt.Sprintf("weixin: the login expired; run 'wally channels login %s --force' (polling resumes once it succeeds)", c.name))
 	for {
 		if c.sleep(ctx, c.backoffDelay) != nil {
 			return false
@@ -612,7 +612,7 @@ func (c *Channel) deny(ctx context.Context, from, ctxToken string) {
 			return
 		}
 	}
-	c.log.Info("weixin: sent a pairing code; approve it with 'nanobot pairing approve <code>'", "code", code, "sender", from)
+	c.log.Info("weixin: sent a pairing code; approve it with 'wally pairing approve <code>'", "code", code, "sender", from)
 }
 
 // cacheContext stores a user's latest context_token. A new token starts
@@ -663,7 +663,7 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 	token, _, auth := c.session()
 	switch {
 	case auth:
-		return channels.Permanent(fmt.Errorf("%w; run 'nanobot channels login %s --force'", errLoginExpired, c.name))
+		return channels.Permanent(fmt.Errorf("%w; run 'wally channels login %s --force'", errLoginExpired, c.name))
 	case token == "":
 		return errors.New("weixin: not started")
 	}
@@ -727,7 +727,7 @@ func (c *Channel) deliver(ctx context.Context, d *delivery) error {
 			c.authRequired = true
 			c.mu.Unlock()
 			c.forget(d)
-			return channels.Permanent(fmt.Errorf("%w; run 'nanobot channels login %s --force': %w", errLoginExpired, c.name, err))
+			return channels.Permanent(fmt.Errorf("%w; run 'wally channels login %s --force': %w", errLoginExpired, c.name, err))
 		case !retryableRequest(err):
 			c.forget(d)
 			return channels.Permanent(err)

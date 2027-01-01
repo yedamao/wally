@@ -160,7 +160,7 @@ func TestShellGuardWorkspaceContainment(t *testing.T) {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
-	t.Setenv("NANOBOT_TEST_OUTSIDE", outside)
+	t.Setenv("WALLY_TEST_OUTSIDE", outside)
 
 	tests := []struct {
 		name    string
@@ -189,7 +189,7 @@ func TestShellGuardWorkspaceContainment(t *testing.T) {
 		{"home subdir", "cat ~/.ssh/id_rsa", "", true},
 		{"other user home", "ls ~root", "", true},
 		{"dir stack", "ls ~-", "", true},
-		{"env var", "cat $NANOBOT_TEST_OUTSIDE/secret.txt", "", true},
+		{"env var", "cat $WALLY_TEST_OUTSIDE/secret.txt", "", true},
 		{"symlink escape", "cat " + filepath.Join(ws.Root, "escape", "secret.txt"), "", true},
 		{"cwd outside", "ls", outside, true},
 		{"escaped slash", `cat \/etc/passwd`, "", true},

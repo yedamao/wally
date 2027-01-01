@@ -402,7 +402,7 @@ func TestOneServerFailingDoesNotStopOthers(t *testing.T) {
 		"broken":   stdio(),
 		"hung":     stdio(),
 		"disabled": {Command: "x", Enabled: new(false)},
-		"needsenv": {Command: "x", Env: map[string]string{"K": "${NANOBOT_TEST_SURELY_UNSET}"}},
+		"needsenv": {Command: "x", Env: map[string]string{"K": "${WALLY_TEST_SURELY_UNSET}"}},
 	}
 	h := newHarness(t, cfgs, WithConnectTimeout(300*time.Millisecond), WithLookupEnv(func(string) (string, bool) { return "", false }))
 	h.fakes.fail["broken"] = errors.New("spawn failed")
@@ -421,7 +421,7 @@ func TestOneServerFailingDoesNotStopOthers(t *testing.T) {
 		"broken":   {StateFailed, "spawn failed"},
 		"hung":     {StateFailed, "timed out after 300ms"},
 		"disabled": {StateDisabled, ""},
-		"needsenv": {StateFailed, "NANOBOT_TEST_SURELY_UNSET"},
+		"needsenv": {StateFailed, "WALLY_TEST_SURELY_UNSET"},
 	}
 	for _, st := range h.mgr.Status() {
 		w := want[st.Name]

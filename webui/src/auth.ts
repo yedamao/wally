@@ -51,7 +51,7 @@ export type LoginErrorKey = `login.errors.${keyof Messages["login"]["errors"]}`;
 
 // A 401 from any /ui/ endpoint means the session ended (or never began);
 // the app listens for this event and shows the sign-in form.
-const signInEvent = "nanobot-sign-in-required";
+const signInEvent = "wally-sign-in-required";
 
 export function signInRequired(): void {
   window.dispatchEvent(new Event(signInEvent));

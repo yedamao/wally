@@ -69,7 +69,7 @@ func (a *app) webui(ctx context.Context, args []string) error {
 	noOpen := fs.Bool("no-open", false, "do not open a browser")
 	yes := fs.Bool("yes", false, "apply safe local WebUI defaults without prompting")
 	fs.BoolVar(yes, "y", false, "shorthand for --yes")
-	background := fs.Bool("background", false, "deprecated: run 'nanobot gateway' yourself, then 'nanobot webui'")
+	background := fs.Bool("background", false, "deprecated: run 'wally gateway' yourself, then 'wally webui'")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func (a *app) webui(ctx context.Context, args []string) error {
 		return err
 	}
 	if !exists {
-		if err := a.confirm(fmt.Sprintf("No config at %s. Set up nanobot and open WebUI on this device?", path), *yes); err != nil {
+		if err := a.confirm(fmt.Sprintf("No config at %s. Set up wally and open WebUI on this device?", path), *yes); err != nil {
 			return err
 		}
 	}
@@ -220,7 +220,7 @@ func errGatewayWithoutWebUI(base string, configUpdated bool) error {
 	if configUpdated {
 		msg += "; the config now enables it"
 	}
-	return errors.New(msg + ". Stop it with 'nanobot gateway stop' (or from the terminal where you started it) and re-run `nanobot webui`")
+	return errors.New(msg + ". Stop it with 'wally gateway stop' (or from the terminal where you started it) and re-run `wally webui`")
 }
 
 // ensureWebUIGateway starts or restarts the shared gateway for a webui
@@ -275,14 +275,14 @@ func (a *app) releaseWebUILease(lease *gatewayruntime.ClientLease, timeout time.
 
 // backgroundDeprecated explains what replaced `webui --background`.
 func backgroundDeprecated(path, workspace string) error {
-	gw := []string{"nanobot", "gateway", "--background", "--config", path}
+	gw := []string{"wally", "gateway", "--background", "--config", path}
 	if workspace != "" {
 		gw = append(gw, "--workspace", workspace)
 	}
-	return fmt.Errorf("`nanobot webui --background` no longer owns gateway lifecycle.\n"+
+	return fmt.Errorf("`wally webui --background` no longer owns gateway lifecycle.\n"+
 		"Start a persistent gateway, then open the WebUI:\n"+
 		"  %s\n  %s",
-		shellJoin(gw), shellJoin([]string{"nanobot", "webui", "--config", path}))
+		shellJoin(gw), shellJoin([]string{"wally", "webui", "--config", path}))
 }
 
 // webuiPort reconciles --port and --gateway-port (0 when unset). The
@@ -606,7 +606,7 @@ func (a *app) printWebUIReady(openURL, base, path string, dev, started bool) {
 		fmt.Fprintln(w, "Attached to a gateway that was already running; this command will not stop it.")
 		fmt.Fprintln(w, "Press Ctrl-C to stop development mode.")
 	default:
-		fmt.Fprintln(w, "Attached to a gateway that was already running; to stop a managed one use 'nanobot gateway stop'.")
+		fmt.Fprintln(w, "Attached to a gateway that was already running; to stop a managed one use 'wally gateway stop'.")
 		fmt.Fprintln(w, "Press Ctrl-C to exit.")
 	}
 	fmt.Fprintln(w)

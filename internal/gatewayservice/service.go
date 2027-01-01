@@ -244,14 +244,14 @@ func (in *Installer) Command(opts Options) ([]string, error) {
 	}
 	bin, err := exe()
 	if err != nil {
-		return nil, fmt.Errorf("find the nanobot binary: %w", err)
+		return nil, fmt.Errorf("find the wally binary: %w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = resolved
 	}
 	// `go run` binaries are deleted on exit.
 	if strings.Contains(bin, string(filepath.Separator)+"go-build") {
-		return nil, fmt.Errorf("%s is a temporary `go run` binary; build or install nanobot and run install from that binary", bin)
+		return nil, fmt.Errorf("%s is a temporary `go run` binary; build or install wally and run install from that binary", bin)
 	}
 	argv := []string{bin, "gateway", "--config", opts.ConfigPath}
 	if opts.Workspace != "" {
@@ -459,7 +459,7 @@ func (in *Installer) Start(name, manager string, dryRun bool) (Result, error) {
 	}
 	if !dryRun {
 		if _, err := os.Stat(res.Path); err != nil {
-			return res, fmt.Errorf("%w (%s); run 'nanobot gateway service install'", ErrNotInstalled, res.Path)
+			return res, fmt.Errorf("%w (%s); run 'wally gateway service install'", ErrNotInstalled, res.Path)
 		}
 	}
 	if res.Manager == ManagerLaunchd {
@@ -502,7 +502,7 @@ func (in *Installer) Restart(name, manager string, dryRun bool) (Result, error) 
 	}
 	if _, err := os.Stat(res.Path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return res, fmt.Errorf("%w (%s); run 'nanobot gateway service install'", ErrNotInstalled, res.Path)
+			return res, fmt.Errorf("%w (%s); run 'wally gateway service install'", ErrNotInstalled, res.Path)
 		}
 		return res, err
 	}
@@ -512,7 +512,7 @@ func (in *Installer) Restart(name, manager string, dryRun bool) (Result, error) 
 			return res, err
 		}
 		if !st.Loaded {
-			return res, fmt.Errorf("%w (%s); run 'nanobot gateway service start'", ErrNotLoaded, res.Name)
+			return res, fmt.Errorf("%w (%s); run 'wally gateway service start'", ErrNotLoaded, res.Name)
 		}
 	}
 	return res, in.mustRun(res.Commands[0])
@@ -626,7 +626,7 @@ func (in *Installer) InstalledCommand(name, manager string) ([]string, error) {
 	}
 	data, err := os.ReadFile(res.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w (%s); run 'nanobot gateway service install'", ErrNotInstalled, res.Path)
+		return nil, fmt.Errorf("%w (%s); run 'wally gateway service install'", ErrNotInstalled, res.Path)
 	} else if err != nil {
 		return nil, err
 	}

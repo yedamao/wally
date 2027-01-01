@@ -24,7 +24,7 @@ const gatewayUsage = `Usage:
 Without a subcommand the gateway runs in the foreground until Ctrl-C.
 --background starts it detached from the terminal instead (output goes to
 the log file) and returns once it is healthy; it keeps running until
-'nanobot gateway stop'. status, stop, restart and logs manage that
+'wally gateway stop'. status, stop, restart and logs manage that
 gateway; state lives in run/ and logs/ next to the config file.
 'gateway service' installs the gateway as a macOS LaunchAgent or systemd
 user service that survives logout and reboot ('gateway service help').
@@ -90,7 +90,7 @@ func (a *app) claimGateway(path, workspace, host string, addr net.Addr) (release
 	release, err = rt.Claim(gatewayruntime.StartOptions{Host: host, Port: port})
 	var running *gatewayruntime.AlreadyRunningError
 	if errors.As(err, &running) {
-		return nil, fmt.Errorf("%w; see 'nanobot gateway status', or stop it with 'nanobot gateway stop'", err)
+		return nil, fmt.Errorf("%w; see 'wally gateway status', or stop it with 'wally gateway stop'", err)
 	}
 	return release, err
 }
@@ -228,11 +228,11 @@ func (a *app) gatewayBackground(ctx context.Context, flags *commonFlags, host st
 	case res.OK:
 	case res.Message == gatewayruntime.MsgAlreadyRunning && res.Status.LaunchMode == gatewayruntime.LaunchForeground:
 		a.printGatewayStatus(res.Status)
-		return errors.New("the gateway already runs in the foreground and cannot be detached in place: stop it in its terminal, then run 'nanobot gateway --background'")
+		return errors.New("the gateway already runs in the foreground and cannot be detached in place: stop it in its terminal, then run 'wally gateway --background'")
 	case res.Message == gatewayruntime.MsgAlreadyRunning:
 		if res.Promoted {
 			fmt.Fprintln(a.stdout, "Existing on-demand gateway promoted to persistent background mode.")
-			fmt.Fprintln(a.stdout, "It keeps running after all local clients exit; use 'nanobot gateway stop' to stop it.")
+			fmt.Fprintln(a.stdout, "It keeps running after all local clients exit; use 'wally gateway stop' to stop it.")
 		} else {
 			fmt.Fprintln(a.stdout, "Gateway is already running in persistent background mode.")
 		}
@@ -266,7 +266,7 @@ func (a *app) waitGatewayHealthy(ctx context.Context, rt *gatewayruntime.Runtime
 	if errors.Is(err, gatewayruntime.ErrExited) {
 		return fmt.Errorf("the background gateway exited during startup; see %s", rt.Paths().LogPath)
 	}
-	return fmt.Errorf("%w (it may still be starting: 'nanobot gateway status'; logs: %s)", err, rt.Paths().LogPath)
+	return fmt.Errorf("%w (it may still be starting: 'wally gateway status'; logs: %s)", err, rt.Paths().LogPath)
 }
 
 func (a *app) gatewayRestart(ctx context.Context, args []string) error {
@@ -294,10 +294,10 @@ func (a *app) gatewayRestart(ctx context.Context, args []string) error {
 	case res.OK:
 	case res.Message == gatewayruntime.MsgNotRunning:
 		a.printGatewayStatus(res.Status)
-		return errors.New("gateway is not running; there is nothing to restart. Start a persistent gateway with 'nanobot gateway --background'")
+		return errors.New("gateway is not running; there is nothing to restart. Start a persistent gateway with 'wally gateway --background'")
 	case res.Message == gatewayruntime.MsgForegroundRestartRequired:
 		a.printGatewayStatus(res.Status)
-		return errors.New("the gateway is attached to a foreground terminal and cannot be restarted as a background process: restart it in that terminal, or stop it and run 'nanobot gateway --background'")
+		return errors.New("the gateway is attached to a foreground terminal and cannot be restarted as a background process: restart it in that terminal, or stop it and run 'wally gateway --background'")
 	default:
 		a.printGatewayLogTail(rt)
 		a.printGatewayStatus(res.Status)

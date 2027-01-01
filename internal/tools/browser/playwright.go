@@ -12,7 +12,7 @@ import (
 const snapshotJS = `(max) => {
  const SEL='a,button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[onclick],[contenteditable=""],[contenteditable=true]';
  const out=[]; let ref=0;
- for (const el of document.querySelectorAll(SEL)) { const r=el.getBoundingClientRect(),s=getComputedStyle(el); if(r.width<=0||r.height<=0||s.visibility==='hidden'||s.display==='none'||s.opacity==='0')continue; ref++; el.setAttribute('data-nanobot-ref',String(ref)); let name=(el.getAttribute('aria-label')||el.innerText||el.value||el.getAttribute('placeholder')||el.getAttribute('name')||el.getAttribute('title')||'').replace(/\s+/g,' ').trim().slice(0,120); out.push({ref,tag:el.tagName.toLowerCase(),role:el.getAttribute('role')||'',type:el.getAttribute('type')||'',name,href:el.getAttribute('href')||''}); if(out.length>=max)break; }
+ for (const el of document.querySelectorAll(SEL)) { const r=el.getBoundingClientRect(),s=getComputedStyle(el); if(r.width<=0||r.height<=0||s.visibility==='hidden'||s.display==='none'||s.opacity==='0')continue; ref++; el.setAttribute('data-wally-ref',String(ref)); let name=(el.getAttribute('aria-label')||el.innerText||el.value||el.getAttribute('placeholder')||el.getAttribute('name')||el.getAttribute('title')||'').replace(/\s+/g,' ').trim().slice(0,120); out.push({ref,tag:el.tagName.toLowerCase(),role:el.getAttribute('role')||'',type:el.getAttribute('type')||'',name,href:el.getAttribute('href')||''}); if(out.length>=max)break; }
  return out;
 }`
 
@@ -96,7 +96,7 @@ func (p *playwrightBackend) Snapshot(ctx context.Context, max int) ([]Element, e
 	err = json.Unmarshal(data, &es)
 	return es, err
 }
-func selector(ref int) string { return fmt.Sprintf(`[data-nanobot-ref="%d"]`, ref) }
+func selector(ref int) string { return fmt.Sprintf(`[data-wally-ref="%d"]`, ref) }
 func (p *playwrightBackend) Click(ctx context.Context, ref int) error {
 	return p.page.Click(selector(ref), playwright.PageClickOptions{Timeout: playwright.Float(5000)})
 }

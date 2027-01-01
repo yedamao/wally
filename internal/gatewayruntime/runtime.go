@@ -20,7 +20,7 @@ import (
 
 // Launch modes recorded in the state file.
 const (
-	LaunchForeground = "foreground" // attached to the terminal that ran `nanobot gateway`
+	LaunchForeground = "foreground" // attached to the terminal that ran `wally gateway`
 	LaunchBackground = "background" // detached by this package
 	LaunchUnknown    = "unknown"
 )
@@ -111,7 +111,7 @@ type AlreadyRunningError struct{ Status Status }
 
 func (e *AlreadyRunningError) Error() string {
 	s := e.Status
-	msg := fmt.Sprintf("a nanobot gateway for this config is already running (pid %d, %s", s.PID, s.LaunchMode)
+	msg := fmt.Sprintf("a wally gateway for this config is already running (pid %d, %s", s.PID, s.LaunchMode)
 	if s.Port > 0 {
 		msg += fmt.Sprintf(", port %d", s.Port)
 	}
@@ -314,7 +314,7 @@ func (r *Runtime) childArgv(opts StartOptions) ([]string, error) {
 	}
 	bin, err := exe()
 	if err != nil {
-		return nil, fmt.Errorf("find the nanobot binary: %w", err)
+		return nil, fmt.Errorf("find the wally binary: %w", err)
 	}
 	argv := []string{bin, "gateway", "--config", r.Instance.ConfigPath}
 	if r.Instance.Workspace != "" {
@@ -412,7 +412,7 @@ func (r *Runtime) startLocked(opts StartOptions) (Result, error) {
 		return Result{}, err
 	}
 	now := r.now().UTC()
-	fmt.Fprintf(log, "--- %s nanobot gateway starting in the background: %s\n", now.Format(time.RFC3339), strings.Join(argv, " "))
+	fmt.Fprintf(log, "--- %s wally gateway starting in the background: %s\n", now.Format(time.RFC3339), strings.Join(argv, " "))
 	pid, err := r.spawn(argv, log)
 	log.Close()
 	if err != nil {

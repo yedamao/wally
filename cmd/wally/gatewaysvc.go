@@ -43,11 +43,11 @@ the unit wally-gateway.service, apart from nanobot's (Python).
 
 start and status read the config, workspace and port from the installed
 plist or unit. install --start and start refuse while another gateway runs for the
-config or something listens on the port: stop it first ('nanobot gateway
-status', 'nanobot gateway stop').
+config or something listens on the port: stop it first ('wally gateway
+status', 'wally gateway stop').
 
 The service gateway records itself like a foreground one, so 'gateway
-status' and 'nanobot webui' see it. Restart it with the WebUI or 'gateway
+status' and 'wally webui' see it. Restart it with the WebUI or 'gateway
 service restart'. Stop it with 'gateway service stop'
 (launchd unloads it until the next login or 'service start'; systemd
 stops the unit). 'gateway stop' also ends it, but systemd restarts it
@@ -178,7 +178,7 @@ func (a *app) serviceConflict(rt *gatewayruntime.Runtime, in *gatewayservice.Ins
 			return nil
 		}
 		a.printGatewayStatus(st)
-		return fmt.Errorf("a gateway for this config is already running (pid %d, %s, port %d); stop it with 'nanobot gateway stop' (see 'nanobot gateway status'), or install with --no-start", st.PID, st.LaunchMode, st.Port)
+		return fmt.Errorf("a gateway for this config is already running (pid %d, %s, port %d); stop it with 'wally gateway stop' (see 'wally gateway status'), or install with --no-start", st.PID, st.LaunchMode, st.Port)
 	}
 	addr := net.JoinHostPort(browserHost(cfg.Gateway.Host), strconv.Itoa(cfg.Gateway.Port))
 	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
@@ -203,7 +203,7 @@ func (a *app) waitServiceHealthy(ctx context.Context, in *gatewayservice.Install
 			st, _ := in.Status(svc.name, svc.manager, rt.Paths().LogsDir)
 			a.printServiceStatus(st)
 			a.printFileTail(st.Stderr, 10)
-			return fmt.Errorf("the service's gateway did not answer %s/healthz within %s; see its logs listed above and 'nanobot gateway service status'", base, gatewayReadyTimeout)
+			return fmt.Errorf("the service's gateway did not answer %s/healthz within %s; see its logs listed above and 'wally gateway service status'", base, gatewayReadyTimeout)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -285,7 +285,7 @@ func (a *app) serviceGateway(in *gatewayservice.Installer, svc *serviceFlags) (*
 	port := fs.Int("port", -1, "")
 	fs.Bool("verbose", false, "")
 	if len(argv) < 2 || argv[1] != "gateway" || fs.Parse(argv[2:]) != nil || *cfgPath == "" {
-		return nil, nil, fmt.Errorf("the installed service does not run 'nanobot gateway --config ...': %q; reinstall it", argv)
+		return nil, nil, fmt.Errorf("the installed service does not run 'wally gateway --config ...': %q; reinstall it", argv)
 	}
 	rt, err := a.gatewayRuntime(*cfgPath, *workspace)
 	if err != nil {
@@ -314,7 +314,7 @@ func (a *app) gatewayServiceStop(args []string) error {
 		return err
 	}
 	if !*dryRun {
-		fmt.Fprintln(a.stdout, "Gateway service stopped; it starts again at the next login or boot when enabled, or with 'nanobot gateway service start'.")
+		fmt.Fprintln(a.stdout, "Gateway service stopped; it starts again at the next login or boot when enabled, or with 'wally gateway service start'.")
 	}
 	a.printServiceResult(res, *dryRun)
 	return nil

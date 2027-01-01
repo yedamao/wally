@@ -37,7 +37,7 @@ func (s *serviceEnv) run(args ...string) int {
 			Home:       s.home,
 			Platform:   "darwin",
 			UID:        501,
-			Executable: func() (string, error) { return "/usr/local/bin/nanobot", nil },
+			Executable: func() (string, error) { return "/usr/local/bin/wally", nil },
 			Run: func(name string, args ...string) ([]byte, error) {
 				s.cmds = append(s.cmds, strings.Join(append([]string{name}, args...), " "))
 				return nil, nil

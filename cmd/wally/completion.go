@@ -10,7 +10,7 @@ const completionUsage = `Usage:
   wally completion bash|zsh|fish|powershell
 
 Print a shell completion script to stdout. The scripts register completion
-for wally and nanobot. PowerShell also accepts the alias "pwsh".
+for wally. PowerShell also accepts the alias "pwsh".
 `
 
 func (a *app) completion(args []string) error {
@@ -45,8 +45,8 @@ var completionScripts = map[string]string{
 	"powershell": powershellCompletion,
 }
 
-const bashCompletion = `# bash completion for wally and nanobot
-_nanobot()
+const bashCompletion = `# bash completion for wally
+_wally()
 {
     local cur prev path word i
     COMPREPLY=()
@@ -96,12 +96,12 @@ _nanobot()
     esac
     COMPREPLY=( $(compgen -W "$choices" -- "$cur") )
 }
-complete -F _nanobot wally nanobot
+complete -F _wally wally
 `
 
-const zshCompletion = `#compdef wally nanobot
+const zshCompletion = `#compdef wally
 
-_nanobot() {
+_wally() {
   local -a words_before choices
   local path="" word
   words_before=("${words[@]:2:$CURRENT-2}")
@@ -146,47 +146,47 @@ _nanobot() {
   compadd -- $choices
 }
 
-_nanobot "$@"
+_wally "$@"
 `
 
-const fishCompletion = `# fish completion for wally and nanobot
-function __nanobot_seen
+const fishCompletion = `# fish completion for wally
+function __wally_seen
     contains -- $argv[1] (commandline -opc)[2..-1]
 end
-function __nanobot_top
-    not __nanobot_seen onboard; and not __nanobot_seen agent; and not __nanobot_seen gateway; and not __nanobot_seen serve; and not __nanobot_seen cron; and not __nanobot_seen pairing; and not __nanobot_seen channels; and not __nanobot_seen dream; and not __nanobot_seen webui; and not __nanobot_seen status; and not __nanobot_seen version; and not __nanobot_seen help; and not __nanobot_seen completion
+function __wally_top
+    not __wally_seen onboard; and not __wally_seen agent; and not __wally_seen gateway; and not __wally_seen serve; and not __wally_seen cron; and not __wally_seen pairing; and not __wally_seen channels; and not __wally_seen dream; and not __wally_seen webui; and not __wally_seen status; and not __wally_seen version; and not __wally_seen help; and not __wally_seen completion
 end
-for cmd in wally nanobot
-    complete -c $cmd -f -n __nanobot_top -a 'onboard agent gateway serve cron pairing channels dream webui status version help completion'
-    complete -c $cmd -f -n '__nanobot_seen completion' -a 'bash zsh fish powershell pwsh'
-    complete -c $cmd -f -n '__nanobot_seen cron; and not __nanobot_seen list; and not __nanobot_seen remove; and not __nanobot_seen rm; and not __nanobot_seen run' -a 'list remove rm run'
-    complete -c $cmd -f -n '__nanobot_seen pairing; and not __nanobot_seen list; and not __nanobot_seen ls; and not __nanobot_seen approve; and not __nanobot_seen deny; and not __nanobot_seen revoke' -a 'list ls approve deny revoke'
-    complete -c $cmd -f -n '__nanobot_seen channels; and not __nanobot_seen login' -a login
-    complete -c $cmd -f -n '__nanobot_seen channels; and __nanobot_seen login' -a weixin
-    complete -c $cmd -f -n '__nanobot_seen gateway; and not __nanobot_seen status; and not __nanobot_seen stop; and not __nanobot_seen restart; and not __nanobot_seen logs; and not __nanobot_seen service' -a 'status stop restart logs service install-service uninstall-service'
-    complete -c $cmd -f -n '__nanobot_seen gateway; and __nanobot_seen service' -a 'install uninstall start stop status'
+for cmd in wally
+    complete -c $cmd -f -n __wally_top -a 'onboard agent gateway serve cron pairing channels dream webui status version help completion'
+    complete -c $cmd -f -n '__wally_seen completion' -a 'bash zsh fish powershell pwsh'
+    complete -c $cmd -f -n '__wally_seen cron; and not __wally_seen list; and not __wally_seen remove; and not __wally_seen rm; and not __wally_seen run' -a 'list remove rm run'
+    complete -c $cmd -f -n '__wally_seen pairing; and not __wally_seen list; and not __wally_seen ls; and not __wally_seen approve; and not __wally_seen deny; and not __wally_seen revoke' -a 'list ls approve deny revoke'
+    complete -c $cmd -f -n '__wally_seen channels; and not __wally_seen login' -a login
+    complete -c $cmd -f -n '__wally_seen channels; and __wally_seen login' -a weixin
+    complete -c $cmd -f -n '__wally_seen gateway; and not __wally_seen status; and not __wally_seen stop; and not __wally_seen restart; and not __wally_seen logs; and not __wally_seen service' -a 'status stop restart logs service install-service uninstall-service'
+    complete -c $cmd -f -n '__wally_seen gateway; and __wally_seen service' -a 'install uninstall start stop status'
     complete -c $cmd -l config -r -F
     complete -c $cmd -l workspace -r -F
     complete -c $cmd -s h -l help
-    complete -c $cmd -n '__nanobot_seen agent' -s m -l message -r
-    complete -c $cmd -n '__nanobot_seen agent' -s s -l session -r
-    complete -c $cmd -n '__nanobot_seen agent; or __nanobot_seen gateway; or __nanobot_seen serve; or __nanobot_seen dream' -l verbose
-    complete -c $cmd -n '__nanobot_seen gateway; or __nanobot_seen serve; or __nanobot_seen webui' -l host -r
-    complete -c $cmd -n '__nanobot_seen gateway; or __nanobot_seen serve; or __nanobot_seen webui' -l port -r
-    complete -c $cmd -n '__nanobot_seen gateway; or __nanobot_seen webui' -l background
-    complete -c $cmd -n '__nanobot_seen cron; or __nanobot_seen onboard; or __nanobot_seen channels' -l force
-    complete -c $cmd -n '__nanobot_seen status' -l mcp
-    complete -c $cmd -n '__nanobot_seen webui' -l dev
-    complete -c $cmd -n '__nanobot_seen webui' -l no-open
-    complete -c $cmd -n '__nanobot_seen webui' -l yes
-	complete -c $cmd -n '__nanobot_seen service; or __nanobot_seen install-service; or __nanobot_seen uninstall-service' -l name -r
-	complete -c $cmd -n '__nanobot_seen service; or __nanobot_seen install-service; or __nanobot_seen uninstall-service' -l manager -r -a 'auto launchd systemd'
-	complete -c $cmd -n '__nanobot_seen service; or __nanobot_seen install-service; or __nanobot_seen uninstall-service' -l dry-run
+    complete -c $cmd -n '__wally_seen agent' -s m -l message -r
+    complete -c $cmd -n '__wally_seen agent' -s s -l session -r
+    complete -c $cmd -n '__wally_seen agent; or __wally_seen gateway; or __wally_seen serve; or __wally_seen dream' -l verbose
+    complete -c $cmd -n '__wally_seen gateway; or __wally_seen serve; or __wally_seen webui' -l host -r
+    complete -c $cmd -n '__wally_seen gateway; or __wally_seen serve; or __wally_seen webui' -l port -r
+    complete -c $cmd -n '__wally_seen gateway; or __wally_seen webui' -l background
+    complete -c $cmd -n '__wally_seen cron; or __wally_seen onboard; or __wally_seen channels' -l force
+    complete -c $cmd -n '__wally_seen status' -l mcp
+    complete -c $cmd -n '__wally_seen webui' -l dev
+    complete -c $cmd -n '__wally_seen webui' -l no-open
+    complete -c $cmd -n '__wally_seen webui' -l yes
+	complete -c $cmd -n '__wally_seen service; or __wally_seen install-service; or __wally_seen uninstall-service' -l name -r
+	complete -c $cmd -n '__wally_seen service; or __wally_seen install-service; or __wally_seen uninstall-service' -l manager -r -a 'auto launchd systemd'
+	complete -c $cmd -n '__wally_seen service; or __wally_seen install-service; or __wally_seen uninstall-service' -l dry-run
 end
 `
 
-const powershellCompletion = `# PowerShell completion for wally and nanobot
-$nanobotCompleter = {
+const powershellCompletion = `# PowerShell completion for wally
+$wallyCompleter = {
     param($wordToComplete, $commandAst, $cursorPosition)
     $tokens = @($commandAst.CommandElements | ForEach-Object { $_.ToString() })
     $path = if ($tokens.Count -gt 1) { $tokens[1] } else { '' }
@@ -226,5 +226,5 @@ $nanobotCompleter = {
         [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     }
 }
-Register-ArgumentCompleter -Native -CommandName wally,nanobot -ScriptBlock $nanobotCompleter
+Register-ArgumentCompleter -Native -CommandName wally -ScriptBlock $wallyCompleter
 `

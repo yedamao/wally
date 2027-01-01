@@ -1,6 +1,6 @@
 # Long-term Memory
 
-Facts worth keeping across conversations. Dream (`nanobot dream`) updates
+Facts worth keeping across conversations. Dream (`wally dream`) updates
 this file from the archived history in memory/history.jsonl; you can edit
 it too.
 
