@@ -26,6 +26,14 @@ type Tool interface {
 	Execute(ctx context.Context, args json.RawMessage) Result
 }
 
+// MCPTool is optionally implemented by tools backed by an MCP server.
+// Registry uses it to group deferred tools by server and match remote names
+// without relying solely on name prefix parsing.
+type MCPTool interface {
+	MCPServer() string
+	MCPRemoteName() string
+}
+
 // Result is the outcome of a tool call, sent back to the model.
 type Result struct {
 	Content string

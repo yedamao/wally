@@ -182,3 +182,40 @@ func TestMCPExpand(t *testing.T) {
 		t.Errorf("Expand with unset vars = %v", err)
 	}
 }
+
+func TestMCPToolSearchConfig(t *testing.T) {
+	cfg := Default()
+	if cfg.Tools.MCPToolSearch.EffectiveMode() != MCPToolSearchAuto {
+		t.Fatalf("default mode = %q, want %q", cfg.Tools.MCPToolSearch.EffectiveMode(), MCPToolSearchAuto)
+	}
+	if cfg.Tools.MCPToolSearch.EffectiveThreshold() != DefaultMCPToolSearchThreshold {
+		t.Fatalf("default threshold = %d, want %d", cfg.Tools.MCPToolSearch.EffectiveThreshold(), DefaultMCPToolSearchThreshold)
+	}
+
+	tests := []struct {
+		name string
+		cfg  MCPToolSearchConfig
+		want string
+	}{
+		{"default", MCPToolSearchConfig{}, ""},
+		{"auto custom threshold", MCPToolSearchConfig{Mode: MCPToolSearchAuto, Threshold: 15}, ""},
+		{"on", MCPToolSearchConfig{Mode: MCPToolSearchOn}, ""},
+		{"off", MCPToolSearchConfig{Mode: MCPToolSearchOff}, ""},
+		{"bad mode", MCPToolSearchConfig{Mode: "always"}, "tools.mcpToolSearch.mode"},
+		{"negative threshold", MCPToolSearchConfig{Mode: MCPToolSearchAuto, Threshold: -1}, "tools.mcpToolSearch.threshold"},
+		{"too large threshold", MCPToolSearchConfig{Mode: MCPToolSearchAuto, Threshold: MaxMCPToolSearchThreshold + 1}, "tools.mcpToolSearch.threshold"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Default()
+			c.Tools.MCPToolSearch = tt.cfg
+			err := c.Validate()
+			switch {
+			case tt.want == "" && err != nil:
+				t.Errorf("Validate() = %v, want nil", err)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+				t.Errorf("Validate() = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+}
