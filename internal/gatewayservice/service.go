@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Managers.
@@ -484,16 +485,23 @@ func (in *Installer) Start(name, manager string, dryRun bool) (Result, error) {
 	return res, in.mustRun(res.Commands[0])
 }
 
-// Restart restarts an installed service. launchd requires the service to
-// already be loaded and replaces its process with kickstart -k; systemd
-// restarts the unit.
+// Restart restarts an installed service. On launchd it unloads (bootout) and
+// reloads (bootstrap + kickstart) the LaunchAgent instead of only calling
+// kickstart -k, so macOS refreshes the job's Lightweight Code Requirement
+// (LWCR) when the wally binary has been rebuilt and avoids EX_CONFIG (78)
+// spawn failures. On systemd it restarts the unit.
 func (in *Installer) Restart(name, manager string, dryRun bool) (Result, error) {
 	res, err := in.target(name, manager)
 	if err != nil {
 		return res, err
 	}
+	var bootout, bootstrap, kickstart []string
 	if res.Manager == ManagerLaunchd {
-		res.Commands = [][]string{{"launchctl", "kickstart", "-k", in.domain() + "/" + res.Name}}
+		target := in.domain() + "/" + res.Name
+		bootout = []string{"launchctl", "bootout", target}
+		bootstrap = []string{"launchctl", "bootstrap", in.domain(), res.Path}
+		kickstart = []string{"launchctl", "kickstart", target}
+		res.Commands = [][]string{bootout, bootstrap, kickstart}
 	} else {
 		res.Commands = [][]string{{"systemctl", "--user", "restart", res.Name}}
 	}
@@ -514,6 +522,26 @@ func (in *Installer) Restart(name, manager string, dryRun bool) (Result, error) 
 		if !st.Loaded {
 			return res, fmt.Errorf("%w (%s); run 'wally gateway service start'", ErrNotLoaded, res.Name)
 		}
+		if err := in.mustRun(bootout); err != nil {
+			return res, err
+		}
+		// launchctl bootout can finish tearing down the old service
+		// asynchronously; retry bootstrap briefly if macOS reports it is
+		// still unloading.
+		var berr error
+		for attempt := range 25 {
+			if attempt > 0 {
+				time.Sleep(200 * time.Millisecond)
+			}
+			berr = in.mustRun(bootstrap)
+			if berr == nil {
+				break
+			}
+		}
+		if berr != nil {
+			return res, berr
+		}
+		return res, in.mustRun(kickstart)
 	}
 	return res, in.mustRun(res.Commands[0])
 }
