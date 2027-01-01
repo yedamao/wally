@@ -104,6 +104,8 @@ type ContextBuilder struct {
 	now          func() time.Time
 	// skills returns the skills section (see WithSkills).
 	skills func() string
+	// deferredTools returns the deferred MCP tools summary (see WithDeferredTools).
+	deferredTools func() string
 }
 
 // NewContextBuilder returns a builder for the given absolute workspace.
@@ -126,6 +128,14 @@ func (b *ContextBuilder) WithSkills(summary func() string) *ContextBuilder {
 	return b
 }
 
+// WithDeferredTools sets the source of the deferred MCP tools summary,
+// called for every prompt so MCP hot reloads apply on the next turn (see
+// tools.Registry.DeferredSummary). It returns b.
+func (b *ContextBuilder) WithDeferredTools(summary func() string) *ContextBuilder {
+	b.deferredTools = summary
+	return b
+}
+
 // SystemPrompt builds the system prompt for a turn on channel.
 func (b *ContextBuilder) SystemPrompt(channel string) string {
 	parts := []string{b.identity(channel)}
@@ -133,6 +143,11 @@ func (b *ContextBuilder) SystemPrompt(channel string) string {
 		parts = append(parts, s)
 	}
 	parts = append(parts, toolGuidance)
+	if b.deferredTools != nil {
+		if s := strings.TrimSpace(b.deferredTools()); s != "" {
+			parts = append(parts, s)
+		}
+	}
 	if b.skills != nil {
 		if s := strings.TrimSpace(b.skills()); s != "" {
 			parts = append(parts, s)

@@ -48,7 +48,8 @@ Legacy `NANOBOT_GO_*` environment variables and a pre-existing
             "search": {"provider": "duckduckgo", "apiKey": "", "maxResults": 5, "timeout": 30},
             "fetch": {"provider": ""}},
     "ssrfWhitelist": [],
-    "mcpServers": {}
+    "mcpServers": {},
+    "mcpToolSearch": {"mode": "auto", "threshold": 20}
   },
   "channels": {},
   "gateway": {"host": "127.0.0.1", "port": 18790, "shutdownTimeout": 30,

@@ -127,13 +127,14 @@ func (r *Runner) Run(ctx context.Context, spec RunSpec) (*RunResult, error) {
 	if spec.Tracer != nil {
 		hooks = joinHooks(hooks, newTraceHooks(spec.Tracer))
 	}
+	ctx, activated := tools.WithActivatedTools(ctx, HistoryToolNames(spec.Messages)...)
 	run := &run{
-		runner:  r,
-		spec:    spec,
-		hooks:   hooks,
-		maxIter: spec.MaxIterations,
-		defs:    toolDefs(spec.Tools),
-		res:     &RunResult{Messages: slices.Clone(spec.Messages), start: len(spec.Messages)},
+		runner:    r,
+		spec:      spec,
+		hooks:     hooks,
+		maxIter:   spec.MaxIterations,
+		activated: activated,
+		res:       &RunResult{Messages: slices.Clone(spec.Messages), start: len(spec.Messages)},
 	}
 	if run.hooks == nil {
 		run.hooks = NopHooks{}
@@ -146,17 +147,21 @@ func (r *Runner) Run(ctx context.Context, spec RunSpec) (*RunResult, error) {
 
 // run holds the state of one Run call.
 type run struct {
-	runner  *Runner
-	spec    RunSpec
-	hooks   Hooks
-	maxIter int
-	defs    []providers.ToolDef
-	res     *RunResult
+	runner    *Runner
+	spec      RunSpec
+	hooks     Hooks
+	maxIter   int
+	activated *tools.ActivatedTools
+	res       *RunResult
 	// streamed is set once a response has passed a delta to the hooks.
 	streamed bool
 	// thinking is set while thinking streams to the hooks, until
 	// OnThinkingEnd; thought once any has.
 	thinking, thought bool
+}
+
+func (r *run) activeDefs() []providers.ToolDef {
+	return toolDefs(r.spec.Tools, r.activated)
 }
 
 func (r *run) loop(ctx context.Context) (*RunResult, error) {
@@ -170,7 +175,7 @@ func (r *run) loop(ctx context.Context) (*RunResult, error) {
 			return r.fail(ctx, err)
 		}
 		r.hooks.BeforeIteration(ctx, iter, r.res.Messages)
-		resp, err := r.chat(ctx, r.res.Messages, r.defs, providers.ToolChoiceAuto)
+		resp, err := r.chat(ctx, r.res.Messages, r.activeDefs(), providers.ToolChoiceAuto)
 		r.res.Iterations = iter + 1
 		if err != nil {
 			return r.fail(ctx, err)
@@ -252,7 +257,7 @@ func (r *run) forceFinal(ctx context.Context) (*RunResult, error) {
 	}
 	msgs := append(slices.Clip(r.res.Messages), providers.Message{Role: providers.RoleUser, Content: budgetExhaustedPrompt})
 	final := fmt.Sprintf(maxIterationsMessage, r.maxIter)
-	resp, err := r.chat(ctx, msgs, r.defs, providers.ToolChoiceNone)
+	resp, err := r.chat(ctx, msgs, r.activeDefs(), providers.ToolChoiceNone)
 	var providerData map[string]json.RawMessage
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -449,14 +454,39 @@ func (r *run) executeTool(ctx context.Context, c preparedCall) tools.Result {
 	return res
 }
 
-func toolDefs(reg *tools.Registry) []providers.ToolDef {
+func toolDefs(reg *tools.Registry, activated *tools.ActivatedTools) []providers.ToolDef {
 	if reg == nil {
 		return nil
 	}
-	defs := reg.Definitions()
+	defs := reg.ActiveDefinitions(activated)
 	out := make([]providers.ToolDef, len(defs))
 	for i, d := range defs {
 		out[i] = providers.ToolDef{Name: d.Name, Description: d.Description, Parameters: d.Parameters}
+	}
+	return out
+}
+
+// HistoryToolNames returns the tool names already referenced in msgs in
+// chronological order of first appearance. Seeding a run's ActivatedTools with
+// these keeps recently used deferred MCP tools active across turns and ensures
+// providers never see historical tool calls without matching tool definitions.
+func HistoryToolNames(msgs []providers.Message) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			add(tc.Name)
+		}
+		if m.Role == providers.RoleTool {
+			add(m.Name)
+		}
 	}
 	return out
 }

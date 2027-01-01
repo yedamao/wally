@@ -205,6 +205,33 @@ counts. `wally dream` never uses MCP tools.
 HTTP/SSE servers follow the SSRF policy: add local/LAN server addresses to
 `tools.ssrfWhitelist` (e.g. `"127.0.0.1/32"`). Stdio servers are unaffected.
 
+### Deferred / Searchable MCP Tool Loading
+
+When many MCP tools are connected, sending every JSON schema on every model
+request slows down turns and consumes context window. `tools.mcpToolSearch`
+defers MCP tool schemas and replaces them with a compact server summary in the
+system prompt plus a built-in `search_tools` tool:
+
+```json
+{
+  "tools": {
+    "mcpToolSearch": {"mode": "auto", "threshold": 20}
+  }
+}
+```
+
+| Mode | Behavior |
+| --- | --- |
+| `"auto"` (default) | Defers MCP tools automatically once total registered MCP tools reaches `threshold` (default `20`). Smaller setups send every MCP schema upfront with zero overhead. |
+| `"on"` | Always defers MCP tools whenever at least one MCP tool is registered. |
+| `"off"` | Never defers; sends every MCP tool schema on every turn. |
+
+When deferred loading is active, the model calls `search_tools` with `query`
+keywords, an optional `server` filter, or exact `names` to load matching MCP
+tool schemas on demand for the rest of the turn. Activated tools are appended
+in order to keep the prompt prefix cache-friendly, and tools already used in
+recent conversation history stay active on follow-up turns.
+
 ### OAuth 2.1 MCP Servers
 
 Hosted MCP servers using OAuth 2.1 (e.g. Linear, Notion, GitHub) take

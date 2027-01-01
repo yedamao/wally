@@ -56,9 +56,9 @@ type LoopConfig struct {
 	// ResolveProvider, when set, builds a provider for a per-session model
 	// override (session.Metadata["model"] / ["provider"]).
 	ResolveProvider func(providerName, model string) (providers.Provider, string, error)
-	MaxIterations int
-	MaxTokens     int
-	Temperature   *float64
+	MaxIterations   int
+	MaxTokens       int
+	Temperature     *float64
 	// MaxHistoryMessages caps replayed history; <= 0 replays everything.
 	// With a Consolidator, the oldest messages are summarized before the
 	// cap is reached, so the cap only drops messages when consolidation
@@ -606,7 +606,8 @@ func (l *Loop) consolidate(ctx context.Context, sess *session.Session, msg bus.I
 		{Role: providers.RoleUser, Content: msg.Content},
 	})
 	if l.cfg.Tools != nil {
-		overhead += memory.EstimateJSON(l.cfg.Tools.Definitions())
+		activated := tools.NewActivatedTools(HistoryToolNames(sess.History(l.cfg.MaxHistoryMessages))...)
+		overhead += memory.EstimateJSON(l.cfg.Tools.ActiveDefinitions(activated))
 	}
 	boundary, ok := c.Plan(sess, overhead)
 	if !ok {

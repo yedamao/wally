@@ -35,9 +35,11 @@ type Registry struct {
 	maxResultChars int
 	approver       *ApprovalGate
 
-	mu    sync.RWMutex
-	tools map[string]Tool
-	defs  []Definition // cached; nil when stale
+	mu                 sync.RWMutex
+	deferred           DeferredPolicy
+	excludeSearchTools bool
+	tools              map[string]Tool
+	defs               []Definition // cached; nil when stale
 }
 
 // Option configures a Registry.
@@ -52,6 +54,18 @@ func WithMaxResultChars(n int) Option {
 // before Execute runs them.
 func WithApprover(g *ApprovalGate) Option {
 	return func(r *Registry) { r.approver = g }
+}
+
+// WithDeferredMCP configures deferred, searchable loading for MCP tools.
+func WithDeferredMCP(p DeferredPolicy) Option {
+	return func(r *Registry) { r.deferred = normalizeDeferredPolicy(p) }
+}
+
+// SetDeferredPolicy updates the registry's deferred MCP loading policy.
+func (r *Registry) SetDeferredPolicy(p DeferredPolicy) {
+	r.mu.Lock()
+	r.deferred = normalizeDeferredPolicy(p)
+	r.mu.Unlock()
 }
 
 // NewRegistry returns an empty registry.
@@ -108,12 +122,18 @@ func (r *Registry) Unregister(names ...string) {
 	}
 }
 
-// Get returns the named tool.
+// Get returns the named tool. When deferred MCP loading is active, it also
+// resolves the synthetic search_tools tool.
 func (r *Registry) Get(name string) (Tool, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	t, ok := r.tools[name]
-	return t, ok
+	if t, ok := r.tools[name]; ok {
+		return t, true
+	}
+	if name == SearchToolsName && !r.excludeSearchTools && r.deferredActiveLocked() {
+		return &searchTool{reg: r}, true
+	}
+	return nil, false
 }
 
 // Names returns the registered tool names in sorted order.
@@ -129,7 +149,8 @@ func (r *Registry) Names() []string {
 }
 
 // CloneExcept returns a snapshot Registry containing every tool in r
-// except those named in exclude. It inherits r's maxResultChars cap.
+// except those named in exclude. It inherits r's maxResultChars cap,
+// approver, and deferred MCP policy.
 func (r *Registry) CloneExcept(exclude ...string) *Registry {
 	skip := make(map[string]bool, len(exclude))
 	for _, name := range exclude {
@@ -138,9 +159,11 @@ func (r *Registry) CloneExcept(exclude ...string) *Registry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := &Registry{
-		maxResultChars: r.maxResultChars,
-		approver:       r.approver,
-		tools:          make(map[string]Tool, len(r.tools)),
+		maxResultChars:     r.maxResultChars,
+		approver:           r.approver,
+		deferred:           r.deferred,
+		excludeSearchTools: r.excludeSearchTools || skip[SearchToolsName],
+		tools:              make(map[string]Tool, len(r.tools)),
 	}
 	for name, t := range r.tools {
 		if !skip[name] {
@@ -168,18 +191,9 @@ func (r *Registry) Definitions() []Definition {
 	}
 	defs = make([]Definition, 0, len(r.tools))
 	for _, t := range r.tools {
-		defs = append(defs, Definition{Name: t.Name(), Description: t.Description(), Parameters: t.Parameters()})
+		defs = append(defs, definitionOf(t))
 	}
-	slices.SortFunc(defs, func(a, b Definition) int {
-		am, bm := strings.HasPrefix(a.Name, mcpPrefix), strings.HasPrefix(b.Name, mcpPrefix)
-		if am != bm {
-			if am {
-				return 1
-			}
-			return -1
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
+	sortDefinitions(defs)
 	r.defs = defs
 	return defs
 }
@@ -202,7 +216,13 @@ func (r *Registry) execute(ctx context.Context, name string, args json.RawMessag
 		if s := r.suggest(name); s != "" {
 			hint = fmt.Sprintf(" Did you mean '%s'? Tool names must match exactly.", s)
 		}
-		return Errorf("Tool '%s' not found.%s Available: %s", name, hint, strings.Join(r.Names(), ", "))
+		return Errorf("Tool '%s' not found.%s Available: %s", name, hint, r.availableSummary())
+	}
+	// If the model called a deferred MCP tool directly (for example from a
+	// remembered name), activate it for this run so its schema is available
+	// on subsequent iterations (and if parameter validation fails).
+	if isMCPTool(t) {
+		ActivateTools(ctx, t.Name())
 	}
 
 	params, err := normalizeArgs(args, t.Parameters())

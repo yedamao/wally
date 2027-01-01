@@ -121,12 +121,28 @@ func describeState(st mcp.ServerStatus) string {
 // values, which may hold secrets, are never printed, only their names;
 // args are counted, not shown. live holds connection results for
 // `status --mcp`, or is nil.
-func mcpStatusRows(row func(k, format string, args ...any), servers map[string]config.MCPServerConfig, live []mcp.ServerStatus) {
+func mcpStatusRows(row func(k, format string, args ...any), servers map[string]config.MCPServerConfig, search config.MCPToolSearchConfig, live []mcp.ServerStatus) {
 	if len(servers) == 0 {
 		row("MCP servers:", "none")
 		return
 	}
-	row("MCP servers:", "%d configured", len(servers))
+	mode := search.EffectiveMode()
+	searchDesc := "tool search: " + mode
+	if mode == config.MCPToolSearchAuto {
+		searchDesc = fmt.Sprintf("tool search: auto, threshold %d", search.EffectiveThreshold())
+	}
+	if len(live) > 0 {
+		totalTools := 0
+		for _, st := range live {
+			totalTools += len(st.Tools)
+		}
+		deferred := (mode == config.MCPToolSearchOn && totalTools > 0) ||
+			(mode == config.MCPToolSearchAuto && totalTools >= search.EffectiveThreshold())
+		if deferred {
+			searchDesc += fmt.Sprintf("; %d tools deferred via %s", totalTools, tools.SearchToolsName)
+		}
+	}
+	row("MCP servers:", "%d configured (%s)", len(servers), searchDesc)
 	states := map[string]mcp.ServerStatus{}
 	for _, st := range live {
 		states[st.Name] = st

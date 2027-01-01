@@ -39,6 +39,7 @@ var hintFormats = map[string]hintFormat{
 	"browser":       {keys: []string{"url", "action"}, prefix: "browser "},
 	"web_search":    {keys: []string{"query"}, prefix: `search "`, suffix: `"`},
 	"memory_recall": {keys: []string{"query"}, prefix: `recall "`, suffix: `"`},
+	"search_tools":  {keys: []string{"query", "server"}, prefix: `tools "`, suffix: `"`},
 	"spawn":         {keys: []string{"label", "task", "action"}, prefix: "spawn "},
 }
 

@@ -57,6 +57,8 @@ func (t *remoteTool) Name() string               { return t.name }
 func (t *remoteTool) Description() string        { return t.desc }
 func (t *remoteTool) Parameters() map[string]any { return t.params }
 func (t *remoteTool) ReadOnly() bool             { return t.readOnly }
+func (t *remoteTool) MCPServer() string          { return t.srv.name }
+func (t *remoteTool) MCPRemoteName() string      { return t.remote }
 
 // Execute calls the tool. If the session turns out to be dead, it
 // reconnects once and retries. Failures become error results.

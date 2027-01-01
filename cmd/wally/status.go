@@ -115,7 +115,7 @@ func (a *app) status(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	mcpStatusRows(row, cfg.Tools.MCPServers, live)
+	mcpStatusRows(row, cfg.Tools.MCPServers, cfg.Tools.MCPToolSearch, live)
 	row("Gateway:", "health http://%s/healthz, shutdown timeout %s", cfg.Gateway.Addr(), cfg.Gateway.ShutdownWait())
 	row("Channels:", "%s", channelSummary(cfg.Channels, a.getenv, path))
 	row("API:", "http://%s/v1, in the gateway %s, timeout %s, key %s", cfg.API.Addr(), onOff(cfg.API.Enabled),

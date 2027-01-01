@@ -300,6 +300,8 @@ type ToolsConfig struct {
 	// MCPServers maps a server name to its connection settings. Each
 	// server's tools appear as mcp_<server>_<tool>.
 	MCPServers map[string]MCPServerConfig `json:"mcpServers"`
+	// MCPToolSearch configures deferred, searchable MCP tool loading.
+	MCPToolSearch MCPToolSearchConfig `json:"mcpToolSearch"`
 	// ImageGeneration configures the generate_image tool.
 	ImageGeneration ImageGenerationConfig `json:"imageGeneration"`
 }
@@ -441,6 +443,10 @@ func Default() *Config {
 				MaxSessions: DefaultBrowserMaxSessions},
 			SSRFWhitelist: []string{},
 			MCPServers:    map[string]MCPServerConfig{},
+			MCPToolSearch: MCPToolSearchConfig{
+				Mode:      DefaultMCPToolSearchMode,
+				Threshold: DefaultMCPToolSearchThreshold,
+			},
 			ImageGeneration: ImageGenerationConfig{
 				Provider:           DefaultImageProvider,
 				Model:              DefaultImageModel,
@@ -742,6 +748,7 @@ func (c *Config) Validate() error {
 		bad("tools.ssrfWhitelist%v", err)
 	}
 	validateMCP(c.Tools.MCPServers, bad)
+	validateMCPToolSearch(c.Tools.MCPToolSearch, bad)
 	validateImageGeneration(c.Tools.ImageGeneration, bad)
 	validateBrowser(c.Tools.Browser, bad)
 	validateChannels(c.Channels, bad)

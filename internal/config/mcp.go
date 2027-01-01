@@ -27,6 +27,58 @@ const MCPAllTools = "*"
 // (browser sign-in from the WebUI) instead of static headers.
 const MCPAuthOAuth = "oauth"
 
+// Deferred MCP tool search modes and threshold bounds (tools.mcpToolSearch).
+const (
+	MCPToolSearchAuto             = "auto"
+	MCPToolSearchOn               = "on"
+	MCPToolSearchOff              = "off"
+	DefaultMCPToolSearchMode      = MCPToolSearchAuto
+	DefaultMCPToolSearchThreshold = 20
+	MaxMCPToolSearchThreshold     = 1000
+)
+
+// MCPToolSearchModes lists the valid values of tools.mcpToolSearch.mode.
+var MCPToolSearchModes = []string{MCPToolSearchAuto, MCPToolSearchOn, MCPToolSearchOff}
+
+// MCPToolSearchConfig configures deferred, searchable MCP tool loading
+// (tools.mcpToolSearch). When active, MCP tool schemas are withheld from the
+// initial model request and loaded on demand via the built-in search_tools tool.
+type MCPToolSearchConfig struct {
+	// Mode is "auto" (default: defer once total MCP tools >= Threshold),
+	// "on" (always defer whenever any MCP tool is registered), or
+	// "off" (always send all MCP tool schemas upfront).
+	Mode string `json:"mode"`
+	// Threshold is the minimum registered MCP tool count before "auto"
+	// mode defers them (0 uses DefaultMCPToolSearchThreshold).
+	Threshold int `json:"threshold"`
+}
+
+// EffectiveMode returns the normalized mode ("auto" when empty).
+func (c MCPToolSearchConfig) EffectiveMode() string {
+	m := strings.ToLower(strings.TrimSpace(c.Mode))
+	if m == "" {
+		return DefaultMCPToolSearchMode
+	}
+	return m
+}
+
+// EffectiveThreshold returns Threshold, falling back to DefaultMCPToolSearchThreshold.
+func (c MCPToolSearchConfig) EffectiveThreshold() int {
+	if c.Threshold <= 0 {
+		return DefaultMCPToolSearchThreshold
+	}
+	return c.Threshold
+}
+
+func validateMCPToolSearch(c MCPToolSearchConfig, bad func(string, ...any)) {
+	if mode := strings.ToLower(strings.TrimSpace(c.Mode)); mode != "" && !slices.Contains(MCPToolSearchModes, mode) {
+		bad("tools.mcpToolSearch.mode must be one of %s, got %q", strings.Join(MCPToolSearchModes, ", "), c.Mode)
+	}
+	if c.Threshold < 0 || c.Threshold > MaxMCPToolSearchThreshold {
+		bad("tools.mcpToolSearch.threshold must be in [1, %d] (0 for default), got %d", MaxMCPToolSearchThreshold, c.Threshold)
+	}
+}
+
 var (
 	validMCPName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	envVarRef    = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)

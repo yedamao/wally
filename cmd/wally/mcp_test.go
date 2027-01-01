@@ -197,6 +197,75 @@ func TestAgentUsesMCPTools(t *testing.T) {
 	fake.allClosed(t)
 }
 
+func TestAgentDeferredMCPToolSearch(t *testing.T) {
+	e := newTestEnv(t)
+	fake := &fakeMCP{}
+	e.mcpTransport = fake.transport
+	cfg, err := config.Load(e.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Tools.MCPServers = map[string]config.MCPServerConfig{"demo": {Command: "demo"}}
+	cfg.Tools.MCPToolSearch = config.MCPToolSearchConfig{Mode: config.MCPToolSearchOn}
+	if err := cfg.Save(e.configPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var reqs []providers.ChatRequest
+	e.provider.chat = func(_ context.Context, req providers.ChatRequest) (*providers.ChatResponse, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reqs = append(reqs, req)
+		switch len(reqs) {
+		case 1:
+			return &providers.ChatResponse{FinishReason: providers.FinishToolCalls, ToolCalls: []providers.ToolCall{
+				{ID: "c1", Name: "search_tools", Arguments: json.RawMessage(`{"query":"echo"}`)},
+			}}, nil
+		case 2:
+			return &providers.ChatResponse{FinishReason: providers.FinishToolCalls, ToolCalls: []providers.ToolCall{
+				{ID: "c2", Name: "mcp_demo_echo", Arguments: json.RawMessage(`{"text":"deferred"}`)},
+			}}, nil
+		default:
+			return &providers.ChatResponse{Content: "done", FinishReason: providers.FinishStop}, nil
+		}
+	}
+	if code := e.run(t, nil, "agent", "-m", "echo deferred"); code != 0 {
+		t.Fatalf("exit = %d, stderr %s", code, e.stderr)
+	}
+	if len(reqs) != 3 {
+		t.Fatalf("requests = %d, want 3", len(reqs))
+	}
+	// System prompt lists deferred server summary.
+	if !strings.Contains(reqs[0].Messages[0].Content, "# Deferred MCP Tools") ||
+		!strings.Contains(reqs[0].Messages[0].Content, "- demo (1 tool)") {
+		t.Errorf("system prompt missing deferred summary:\n%s", reqs[0].Messages[0].Content)
+	}
+	namesOf := func(defs []providers.ToolDef) []string {
+		out := make([]string, len(defs))
+		for i, d := range defs {
+			out[i] = d.Name
+		}
+		return out
+	}
+	iter0 := namesOf(reqs[0].Tools)
+	if !slices.Contains(iter0, "search_tools") {
+		t.Errorf("iter 0 tools missing search_tools: %v", iter0)
+	}
+	if slices.Contains(iter0, "mcp_demo_echo") {
+		t.Errorf("iter 0 tools unexpectedly contained deferred mcp_demo_echo: %v", iter0)
+	}
+	iter1 := namesOf(reqs[1].Tools)
+	if !slices.Contains(iter1, "mcp_demo_echo") || iter1[len(iter1)-1] != "mcp_demo_echo" {
+		t.Errorf("iter 1 tools = %v, want mcp_demo_echo appended last", iter1)
+	}
+	lastToolMsg := reqs[2].Messages[len(reqs[2].Messages)-1]
+	if lastToolMsg.Role != providers.RoleTool || lastToolMsg.IsError || lastToolMsg.Content != "demo says deferred" {
+		t.Errorf("final tool result = %+v", lastToolMsg)
+	}
+	fake.allClosed(t)
+}
+
 func TestAgentREPLReportsMCP(t *testing.T) {
 	e := newTestEnv(t)
 	fake := &fakeMCP{}

@@ -321,7 +321,13 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		Tools:   cfg.Tools.Approval.Tools,
 		Timeout: time.Duration(cfg.Tools.Approval.EffectiveTimeoutS()) * time.Second,
 	}, promptApproval)
-	reg := tools.NewRegistry(tools.WithApprover(approvals))
+	reg := tools.NewRegistry(
+		tools.WithApprover(approvals),
+		tools.WithDeferredMCP(tools.DeferredPolicy{
+			Mode:      tools.DeferredMode(cfg.Tools.MCPToolSearch.EffectiveMode()),
+			Threshold: cfg.Tools.MCPToolSearch.EffectiveThreshold(),
+		}),
+	)
 	// Search and fetch keys are resolved here and never saved.
 	searchKey := cfg.WebSearchAPIKey(a.getenv)
 	deepSeekKey := cfg.DeepSeekToolsAPIKey(a.getenv)
@@ -460,22 +466,22 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		}
 	}
 	loop, err := agent.NewLoop(agent.LoopConfig{
-		Bus:                opts.bus,
-		Provider:           provider,
-		ResolveProvider:    resolveProvider,
-		Tools:              reg,
-		Sessions:           sessions,
-		Context:            agent.NewContextBuilder(ws.Root).WithAllowedPaths(ws.AllowedPaths).WithSkills(rt.skills.Summary),
-		MaxIterations:      d.MaxToolIterations,
-		MaxTokens:          d.MaxTokens,
-		Temperature:        &d.Temperature,
+		Bus:                 opts.bus,
+		Provider:            provider,
+		ResolveProvider:     resolveProvider,
+		Tools:               reg,
+		Sessions:            sessions,
+		Context:             agent.NewContextBuilder(ws.Root).WithAllowedPaths(ws.AllowedPaths).WithSkills(rt.skills.Summary).WithDeferredTools(reg.DeferredSummary),
+		MaxIterations:       d.MaxToolIterations,
+		MaxTokens:           d.MaxTokens,
+		Temperature:         &d.Temperature,
 		MaxHistoryMessages:  d.MaxHistoryMessages,
 		ContextWindowTokens: d.ContextWindowTokens,
-		Consolidator:       consolidator,
-		Hooks:              opts.hooks,
-		Approvals:          approvals,
-		Tracer:             s.tracer,
-		Logger:             logger,
+		Consolidator:        consolidator,
+		Hooks:               opts.hooks,
+		Approvals:           approvals,
+		Tracer:              s.tracer,
+		Logger:              logger,
 	})
 	if err != nil {
 		sessions.Close()
