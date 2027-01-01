@@ -1,10 +1,15 @@
 package feishu
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -90,6 +95,8 @@ func TestChannelWebSocketRoundTripAndSend(t *testing.T) {
 	var mu sync.Mutex
 	var sentBodies []map[string]any
 	var sentPaths []string
+	reactionAdded := make(chan string, 1)
+	reactionDeleted := make(chan string, 1)
 	ackCh := make(chan wsFrame, 1)
 
 	var srv *httptest.Server
@@ -137,6 +144,24 @@ func TestChannelWebSocketRoundTripAndSend(t *testing.T) {
 				}
 			}
 			<-r.Context().Done()
+		case r.URL.Path == "/open-apis/im/v1/messages/om_1/reactions" && r.Method == http.MethodPost:
+			var body struct {
+				ReactionType struct {
+					EmojiType string `json:"emoji_type"`
+				} `json:"reaction_type"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			select {
+			case reactionAdded <- body.ReactionType.EmojiType:
+			default:
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"reaction_id": "rx_1"}})
+		case r.URL.Path == "/open-apis/im/v1/messages/om_1/reactions/rx_1" && r.Method == http.MethodDelete:
+			select {
+			case reactionDeleted <- "rx_1":
+			default:
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		case strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages"):
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -189,8 +214,17 @@ func TestChannelWebSocketRoundTripAndSend(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for ws ACK")
 	}
+	// Verify Typing reaction was attached while the turn is running.
+	select {
+	case emoji := <-reactionAdded:
+		if emoji != typingEmoji {
+			t.Errorf("reaction emoji = %q, want %q", emoji, typingEmoji)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for typing reaction")
+	}
 
-	// Verify Send delivers interactive markdown card via reply endpoint.
+	// Verify Send delivers interactive markdown card via reply endpoint and removes reaction.
 	if err := ch.Send(ctx, bus.OutboundMessage{
 		Channel:  Name,
 		ChatID:   "oc_chat1",
@@ -198,6 +232,14 @@ func TestChannelWebSocketRoundTripAndSend(t *testing.T) {
 		Metadata: map[string]any{"message_id": "om_1"},
 	}); err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	select {
+	case rid := <-reactionDeleted:
+		if rid != "rx_1" {
+			t.Errorf("deleted reaction = %q", rid)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for typing reaction deletion")
 	}
 	// Streamed updates are dropped.
 	if err := ch.Send(ctx, bus.OutboundMessage{
@@ -272,5 +314,235 @@ func TestPairingAndGroupMentionPolicy(t *testing.T) {
 	in, _ := b.ConsumeInbound(context.Background())
 	if in.Content != "summarize this" {
 		t.Errorf("in.Content = %q, want %q", in.Content, "summarize this")
+	}
+}
+
+type fakeTranscriber struct {
+	text string
+}
+
+func (f fakeTranscriber) Transcribe(context.Context, string, []byte) (string, error) {
+	return f.text, nil
+}
+
+func makeTinyPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestInboundMediaFilesAudioAndReplyContext(t *testing.T) {
+	pngBytes := makeTinyPNG(t)
+	pdfBytes := []byte("%PDF-1.4\nhello")
+	audBytes := []byte("OggS\x00audio")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 3600})
+		case strings.HasSuffix(r.URL.Path, "/reactions"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"reaction_id": "rx_t"}})
+		case strings.Contains(r.URL.Path, "/reactions/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		case r.URL.Path == "/open-apis/im/v1/messages/om_img/resources/img_key_1" && r.URL.Query().Get("type") == "image":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		case r.URL.Path == "/open-apis/im/v1/messages/om_post/resources/img_post_1" && r.URL.Query().Get("type") == "image":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+		case r.URL.Path == "/open-apis/im/v1/messages/om_file/resources/file_key_1" && r.URL.Query().Get("type") == "file":
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = w.Write(pdfBytes)
+		case r.URL.Path == "/open-apis/im/v1/messages/om_aud/resources/aud_key_1" && r.URL.Query().Get("type") == "file":
+			w.Header().Set("Content-Type", "audio/ogg")
+			_, _ = w.Write(audBytes)
+		case r.URL.Path == "/open-apis/im/v1/messages/om_parent":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"items": []map[string]any{{
+						"msg_type": "text",
+						"body":     map[string]any{"content": `{"text":"Original question"}`},
+					}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ws := t.TempDir()
+	b := bus.NewMessageBus(8)
+	ch, err := New(Config{
+		Enabled:     true,
+		AppID:       "cli_1",
+		AppSecret:   "sec_1",
+		AllowFrom:   []string{"ou_alice"},
+		APIBase:     srv.URL,
+		GroupPolicy: GroupPolicyOpen,
+	}, channels.Deps{Name: Name, Bus: b}, Options{
+		HTTPClient:  srv.Client(),
+		Workspace:   ws,
+		Transcriber: fakeTranscriber{text: "hello from voice"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ch.Stop(context.Background()) }()
+
+	ctx := context.Background()
+
+	// 1. Standalone image -> downloaded to media/feishu/img_key_1.png and attached on Media.
+	ch.handleEvent(ctx, []byte(`{"header":{"event_id":"m1","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_alice"},"sender_type":"user"},"message":{"message_id":"om_img","chat_id":"oc_1","chat_type":"p2p","message_type":"image","content":"{\"image_key\":\"img_key_1\"}"}}}`))
+	in, err := b.ConsumeInbound(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Media) != 1 || in.Media[0] != "media/feishu/img_key_1.png" {
+		t.Fatalf("image media = %v", in.Media)
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, in.Media[0])); err != nil || !bytes.Equal(got, pngBytes) {
+		t.Fatalf("saved image mismatch: err=%v", err)
+	}
+
+	// 2. Rich-text post with embedded image -> text + Media.
+	ch.handleEvent(ctx, []byte(`{"header":{"event_id":"m2","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_alice"},"sender_type":"user"},"message":{"message_id":"om_post","chat_id":"oc_1","chat_type":"p2p","message_type":"post","content":"{\"title\":\"Check\",\"content\":[[{\"tag\":\"text\",\"text\":\"See photo\"},{\"tag\":\"img\",\"image_key\":\"img_post_1\"}]]}"}}}`))
+	in, _ = b.ConsumeInbound(ctx)
+	if in.Content != "Check\nSee photo" || len(in.Media) != 1 || in.Media[0] != "media/feishu/img_post_1.png" {
+		t.Fatalf("post inbound = content:%q media:%v", in.Content, in.Media)
+	}
+
+	// 3. File attachment -> saved with sanitized extension and referenced as [file: ...].
+	ch.handleEvent(ctx, []byte(`{"header":{"event_id":"m3","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_alice"},"sender_type":"user"},"message":{"message_id":"om_file","chat_id":"oc_1","chat_type":"p2p","message_type":"file","content":"{\"file_key\":\"file_key_1\",\"file_name\":\"report.pdf\"}"}}}`))
+	in, _ = b.ConsumeInbound(ctx)
+	if in.Content != "[file: media/feishu/file_key_1.pdf]" {
+		t.Fatalf("file content = %q", in.Content)
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, "media/feishu/file_key_1.pdf")); err != nil || !bytes.Equal(got, pdfBytes) {
+		t.Fatalf("saved pdf mismatch: err=%v", err)
+	}
+
+	// 4. Audio attachment -> saved and transcribed.
+	ch.handleEvent(ctx, []byte(`{"header":{"event_id":"m4","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_alice"},"sender_type":"user"},"message":{"message_id":"om_aud","chat_id":"oc_1","chat_type":"p2p","message_type":"audio","content":"{\"file_key\":\"aud_key_1\"}"}}}`))
+	in, _ = b.ConsumeInbound(ctx)
+	if !strings.Contains(in.Content, "[voice transcript] hello from voice") || !strings.Contains(in.Content, "[audio: media/feishu/aud_key_1.ogg]") {
+		t.Fatalf("audio content = %q", in.Content)
+	}
+
+	// 5. Quoted reply (parent_id) -> prepends [Replying to: ...].
+	ch.handleEvent(ctx, []byte(`{"header":{"event_id":"m5","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_alice"},"sender_type":"user"},"message":{"message_id":"om_rep","parent_id":"om_parent","chat_id":"oc_1","chat_type":"p2p","message_type":"text","content":"{\"text\":\"Follow up\"}"}}}`))
+	in, _ = b.ConsumeInbound(ctx)
+	if in.Content != "[Replying to: Original question]\n\nFollow up" {
+		t.Fatalf("quoted content = %q", in.Content)
+	}
+}
+
+func TestOutboundMediaUploadAndSSRF(t *testing.T) {
+	var mu sync.Mutex
+	var uploadedImages []string
+	var uploadedFiles []struct{ fileType, fileName string }
+	var sentMsgs []map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 3600})
+		case "/open-apis/im/v1/images":
+			if err := r.ParseMultipartForm(4 << 20); err != nil {
+				t.Errorf("ParseMultipartForm image: %v", err)
+			}
+			_, hdr, err := r.FormFile("image")
+			if err != nil {
+				t.Errorf("FormFile image: %v", err)
+			} else {
+				mu.Lock()
+				uploadedImages = append(uploadedImages, hdr.Filename)
+				mu.Unlock()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"image_key": "img_up_1"}})
+		case "/open-apis/im/v1/files":
+			if err := r.ParseMultipartForm(4 << 20); err != nil {
+				t.Errorf("ParseMultipartForm file: %v", err)
+			}
+			mu.Lock()
+			uploadedFiles = append(uploadedFiles, struct{ fileType, fileName string }{
+				fileType: r.FormValue("file_type"),
+				fileName: r.FormValue("file_name"),
+			})
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"file_key": "file_up_1"}})
+		default:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			sentMsgs = append(sentMsgs, body)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		}
+	}))
+	defer srv.Close()
+
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "chart.png"), makeTinyPNG(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "summary.pdf"), []byte("%PDF-1.4"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := bus.NewMessageBus(4)
+	ch, err := New(Config{
+		Enabled:     true,
+		AppID:       "cli_1",
+		AppSecret:   "sec_1",
+		APIBase:     srv.URL,
+		GroupPolicy: GroupPolicyMention,
+	}, channels.Deps{Name: Name, Bus: b}, Options{
+		HTTPClient: srv.Client(),
+		Workspace:  ws,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Send both an image and a PDF alongside Markdown text.
+	if err := ch.Send(context.Background(), bus.OutboundMessage{
+		Channel: Name,
+		ChatID:  "oc_chat",
+		Content: "Here are the files.",
+		Media:   []string{"chart.png", "summary.pdf"},
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(uploadedImages) != 1 || uploadedImages[0] != "chart.png" {
+		t.Errorf("uploadedImages = %v", uploadedImages)
+	}
+	if len(uploadedFiles) != 1 || uploadedFiles[0].fileType != "pdf" || uploadedFiles[0].fileName != "summary.pdf" {
+		t.Errorf("uploadedFiles = %+v", uploadedFiles)
+	}
+	if len(sentMsgs) != 3 {
+		t.Fatalf("sentMsgs = %d, want 3 (image, file, card): %+v", len(sentMsgs), sentMsgs)
+	}
+	if sentMsgs[0]["msg_type"] != "image" || sentMsgs[1]["msg_type"] != "file" || sentMsgs[2]["msg_type"] != "interactive" {
+		t.Errorf("msg_types = %v, %v, %v", sentMsgs[0]["msg_type"], sentMsgs[1]["msg_type"], sentMsgs[2]["msg_type"])
+	}
+
+	// Loopback HTTP URL is blocked by the default SSRF policy and fails permanently when sent alone.
+	err = ch.Send(context.Background(), bus.OutboundMessage{
+		Channel: Name,
+		ChatID:  "oc_chat",
+		Media:   []string{"http://127.0.0.1:9999/secret.png"},
+	})
+	if err == nil || !channels.IsPermanent(err) {
+		t.Errorf("expected permanent SSRF error, got %v", err)
 	}
 }

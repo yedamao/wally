@@ -1,8 +1,11 @@
 // Package feishu is the Feishu / Lark chat channel. It connects via
 // Feishu's official WebSocket long-connection mode (no public webhook URL
 // required), ACKs incoming im.message.receive_v1 events, enforces
-// allowFrom / pairing and group mention policy, and delivers replies as
-// schema-2.0 interactive Markdown cards.
+// allowFrom / pairing and group mention policy, downloads inbound images,
+// files, audio (with optional transcription) and video into the workspace,
+// resolves quoted parent messages, shows a "Typing" reaction while a turn
+// runs, and delivers replies as schema-2.0 interactive Markdown cards
+// alongside uploaded image/file attachments.
 package feishu
 
 import (
@@ -24,6 +27,7 @@ import (
 	"github.com/yedamao/wally/internal/bus"
 	"github.com/yedamao/wally/internal/channels"
 	"github.com/yedamao/wally/internal/pairing"
+	"github.com/yedamao/wally/internal/security"
 )
 
 const (
@@ -31,14 +35,19 @@ const (
 	maxBackoff       = time.Minute
 	defaultPingEvery = 120 * time.Second
 	maxSeenEvents    = 512
+	typingEmoji      = "Typing"
+	typingMax        = 10 * time.Minute
+	reactionTimeout  = 5 * time.Second
 )
 
 // Options are the channel's dependencies besides its config section.
 type Options struct {
-	Getenv     func(string) string
-	Pairing    *pairing.Store
-	HTTPClient *http.Client
-	Workspace  string
+	Getenv      func(string) string
+	Pairing     *pairing.Store
+	HTTPClient  *http.Client
+	Workspace   string
+	SSRF        *security.Policy
+	Transcriber Transcriber
 }
 
 // Factory returns the channels.Factory for Feishu.
@@ -54,11 +63,14 @@ func Factory(opts Options) channels.Factory {
 
 // Channel is a Feishu / Lark bot connection.
 type Channel struct {
-	cfg     Config
-	api     *client
-	bus     *bus.MessageBus
-	log     *slog.Logger
-	pairing *pairing.Store
+	cfg         Config
+	api         *client
+	bus         *bus.MessageBus
+	log         *slog.Logger
+	pairing     *pairing.Store
+	workspace   string
+	ssrf        *security.Policy
+	transcriber Transcriber
 
 	allow    map[string]bool
 	allowAll bool
@@ -69,10 +81,18 @@ type Channel struct {
 
 	combiner *frameCombiner
 
-	mu      sync.Mutex
-	started bool
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	mu        sync.Mutex
+	started   bool
+	cancel    context.CancelFunc
+	reactions map[string]*typingReaction // chat_id -> active Typing reaction
+	wg        sync.WaitGroup
+}
+
+type typingReaction struct {
+	messageID  string
+	reactionID string
+	done       bool
+	timer      *time.Timer
 }
 
 // New constructs a Feishu channel from validated Config.
@@ -85,14 +105,18 @@ func New(cfg Config, deps channels.Deps, opts Options) (*Channel, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	c := &Channel{
-		cfg:      cfg,
-		api:      newClient(cfg, opts.HTTPClient),
-		bus:      deps.Bus,
-		log:      log,
-		pairing:  opts.Pairing,
-		allow:    map[string]bool{},
-		seen:     map[string]struct{}{},
-		combiner: newFrameCombiner(),
+		cfg:         cfg,
+		api:         newClient(cfg, opts.HTTPClient),
+		bus:         deps.Bus,
+		log:         log,
+		pairing:     opts.Pairing,
+		workspace:   opts.Workspace,
+		ssrf:        opts.SSRF,
+		transcriber: opts.Transcriber,
+		allow:       map[string]bool{},
+		seen:        map[string]struct{}{},
+		combiner:    newFrameCombiner(),
+		reactions:   map[string]*typingReaction{},
 	}
 	for _, a := range cfg.AllowFrom {
 		a = strings.TrimSpace(a)
@@ -148,9 +172,22 @@ func (c *Channel) Stop(ctx context.Context) error {
 	}
 	c.started = false
 	cancel := c.cancel
+	active := c.reactions
+	c.reactions = map[string]*typingReaction{}
+	for _, tr := range active {
+		tr.done = true
+		if tr.timer != nil {
+			tr.timer.Stop()
+		}
+	}
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	for _, tr := range active {
+		if tr.reactionID != "" {
+			c.deleteReactionBestEffort(tr.messageID, tr.reactionID)
+		}
 	}
 	done := make(chan struct{})
 	go func() {
@@ -165,13 +202,16 @@ func (c *Channel) Stop(ctx context.Context) error {
 	}
 }
 
-// Send delivers msg to a Feishu chat as interactive Markdown card(s).
+// Send delivers msg to a Feishu chat: any media/file attachments first,
+// followed by interactive Markdown card(s).
 func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 	if bus.IsStreamed(msg) {
 		return nil
 	}
+	defer c.stopTyping(msg.ChatID)
+
 	text := strings.TrimSpace(bus.WithButtonsText(msg.Content, msg.Buttons))
-	if text == "" {
+	if text == "" && len(msg.Media) == 0 {
 		return nil
 	}
 	replyTo := ""
@@ -182,10 +222,42 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 			replyTo = id
 		}
 	}
+
+	replied := false
+	var firstMediaErr error
+	for _, ref := range msg.Media {
+		rt := ""
+		if !replied {
+			rt = replyTo
+		}
+		if err := c.sendMedia(ctx, msg.ChatID, rt, ref); err != nil {
+			var ae *apiError
+			if errors.As(err, &ae) {
+				if ae.authRejected() || ae.Code == 230001 || ae.Code == 230002 {
+					return channels.Permanent(err)
+				}
+				return err
+			}
+			c.log.Warn("feishu: send media failed", "chat_id", msg.ChatID, "media", ref, "error", err)
+			if firstMediaErr == nil {
+				firstMediaErr = err
+			}
+			continue
+		}
+		replied = true
+	}
+
+	if text == "" {
+		if !replied && firstMediaErr != nil {
+			return channels.Permanent(firstMediaErr)
+		}
+		return nil
+	}
+
 	chunks := chunkRunes(text, maxChunkSize)
 	for i, ch := range chunks {
 		rt := ""
-		if i == 0 {
+		if i == 0 && !replied {
 			rt = replyTo
 		}
 		if err := c.api.sendCard(ctx, msg.ChatID, rt, ch); err != nil {
@@ -197,6 +269,98 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 		}
 	}
 	return nil
+}
+
+func (c *Channel) startTyping(ctx context.Context, chatID, messageID string) {
+	if chatID == "" || messageID == "" {
+		return
+	}
+	tr := &typingReaction{messageID: messageID}
+	c.mu.Lock()
+	old := c.reactions[chatID]
+	if old != nil {
+		old.done = true
+		if old.timer != nil {
+			old.timer.Stop()
+		}
+	}
+	c.reactions[chatID] = tr
+	c.mu.Unlock()
+
+	if old != nil && old.reactionID != "" {
+		c.deleteReactionBestEffort(old.messageID, old.reactionID)
+	}
+
+	c.wg.Go(func() {
+		rctx, cancel := context.WithTimeout(ctx, reactionTimeout)
+		rid, err := c.api.addReaction(rctx, messageID, typingEmoji)
+		cancel()
+		if err != nil || rid == "" {
+			if err != nil {
+				c.log.Debug("feishu: add typing reaction failed", "message_id", messageID, "error", err)
+			}
+			c.mu.Lock()
+			if c.reactions[chatID] == tr {
+				delete(c.reactions, chatID)
+			}
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Lock()
+		if tr.done || c.reactions[chatID] != tr {
+			c.mu.Unlock()
+			c.deleteReactionBestEffort(messageID, rid)
+			return
+		}
+		tr.reactionID = rid
+		tr.timer = time.AfterFunc(typingMax, func() { c.clearReaction(chatID, tr) })
+		c.mu.Unlock()
+	})
+}
+
+func (c *Channel) stopTyping(chatID string) {
+	if chatID == "" {
+		return
+	}
+	c.mu.Lock()
+	tr := c.reactions[chatID]
+	if tr == nil {
+		c.mu.Unlock()
+		return
+	}
+	tr.done = true
+	delete(c.reactions, chatID)
+	if tr.timer != nil {
+		tr.timer.Stop()
+	}
+	msgID, rid := tr.messageID, tr.reactionID
+	c.mu.Unlock()
+	if rid != "" {
+		c.deleteReactionBestEffort(msgID, rid)
+	}
+}
+
+func (c *Channel) clearReaction(chatID string, tr *typingReaction) {
+	c.mu.Lock()
+	if c.reactions[chatID] != tr {
+		c.mu.Unlock()
+		return
+	}
+	tr.done = true
+	delete(c.reactions, chatID)
+	msgID, rid := tr.messageID, tr.reactionID
+	c.mu.Unlock()
+	if rid != "" {
+		c.deleteReactionBestEffort(msgID, rid)
+	}
+}
+
+func (c *Channel) deleteReactionBestEffort(messageID, reactionID string) {
+	dctx, cancel := context.WithTimeout(context.Background(), reactionTimeout)
+	defer cancel()
+	if err := c.api.deleteReaction(dctx, messageID, reactionID); err != nil {
+		c.log.Debug("feishu: delete typing reaction failed", "message_id", messageID, "reaction_id", reactionID, "error", err)
+	}
 }
 
 func (c *Channel) runLoop(ctx context.Context) {
@@ -303,8 +467,13 @@ func (c *Channel) connectAndServe(ctx context.Context) error {
 			continue
 		}
 
+		// ACK immediately so slow media downloads or audio transcription never
+		// breach Feishu's 3-second WebSocket ACK timeout.
 		t0 := time.Now()
-		c.handleEvent(ctx, payload)
+		payloadCopy := append([]byte(nil), payload...)
+		c.wg.Go(func() {
+			c.handleEvent(ctx, payloadCopy)
+		})
 
 		ack := f
 		ack.setHeader(headerBizRT, strconv.FormatInt(time.Since(t0).Milliseconds(), 10))
@@ -334,6 +503,8 @@ type eventEnvelope struct {
 		} `json:"sender"`
 		Message struct {
 			MessageID   string `json:"message_id"`
+			ParentID    string `json:"parent_id"`
+			RootID      string `json:"root_id"`
 			ChatID      string `json:"chat_id"`
 			ChatType    string `json:"chat_type"`
 			MessageType string `json:"message_type"`
@@ -403,27 +574,41 @@ func (c *Channel) handleEvent(ctx context.Context, raw []byte) {
 				return
 			}
 			c.log.Info("feishu: sent a pairing code; approve it with 'wally pairing approve <code>'", "code", code, "sender", senderID)
-			_ = c.api.sendCard(ctx, msg.ChatID, msg.MessageID, pairing.Reply(code))
+			if err := c.api.sendCard(ctx, msg.ChatID, msg.MessageID, pairing.Reply(code)); err != nil {
+				c.log.Warn("feishu: send pairing card failed", "chat_id", msg.ChatID, "sender", senderID, "error", err)
+			}
 		}
 		return
 	}
 
-	text := extractMessageContent(msg.MessageType, msg.Content)
+	text, media := c.resolveInboundMessage(ctx, msg.MessageID, msg.MessageType, msg.Content)
 	for _, m := range msg.Mentions {
 		if m.Key != "" {
 			text = strings.ReplaceAll(text, m.Key, "")
 		}
 	}
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(media) == 0 {
 		return
 	}
+	if msg.ParentID != "" {
+		if quoted := c.fetchReplyContext(ctx, msg.ParentID); quoted != "" {
+			if text == "" {
+				text = quoted
+			} else {
+				text = quoted + "\n\n" + text
+			}
+		}
+	}
+
+	c.startTyping(ctx, msg.ChatID, msg.MessageID)
 
 	in := bus.InboundMessage{
 		Channel:   Name,
 		SenderID:  senderID,
 		ChatID:    msg.ChatID,
 		Content:   text,
+		Media:     media,
 		Timestamp: time.Now(),
 		Metadata: map[string]any{
 			"message_id": msg.MessageID,
@@ -431,6 +616,7 @@ func (c *Channel) handleEvent(ctx context.Context, raw []byte) {
 		},
 	}
 	if err := c.bus.PublishInbound(ctx, in); err != nil {
+		c.stopTyping(msg.ChatID)
 		c.log.Warn("feishu: publish inbound", "error", err)
 	}
 }
@@ -472,39 +658,8 @@ func extractMessageContent(msgType, raw string) string {
 			return strings.TrimSpace(body.Text)
 		}
 	case "post":
-		var body struct {
-			Title   string `json:"title"`
-			Content [][]struct {
-				Tag  string `json:"tag"`
-				Text string `json:"text"`
-				Href string `json:"href"`
-			} `json:"content"`
-		}
-		if json.Unmarshal([]byte(raw), &body) == nil {
-			var lines []string
-			if strings.TrimSpace(body.Title) != "" {
-				lines = append(lines, strings.TrimSpace(body.Title))
-			}
-			for _, para := range body.Content {
-				var b strings.Builder
-				for _, el := range para {
-					switch el.Tag {
-					case "text", "at":
-						b.WriteString(el.Text)
-					case "a":
-						if el.Href != "" {
-							b.WriteString(fmt.Sprintf("[%s](%s)", el.Text, el.Href))
-						} else {
-							b.WriteString(el.Text)
-						}
-					}
-				}
-				if line := strings.TrimSpace(b.String()); line != "" {
-					lines = append(lines, line)
-				}
-			}
-			return strings.Join(lines, "\n")
-		}
+		text, _ := extractPostContent(raw)
+		return text
 	case "image":
 		return "[image]"
 	case "file":
@@ -517,6 +672,14 @@ func extractMessageContent(msgType, raw string) string {
 		return "[file]"
 	case "audio":
 		return "[audio]"
+	case "media":
+		var body struct {
+			FileName string `json:"file_name"`
+		}
+		if json.Unmarshal([]byte(raw), &body) == nil && body.FileName != "" {
+			return "[video: " + body.FileName + "]"
+		}
+		return "[video]"
 	}
 	return ""
 }
