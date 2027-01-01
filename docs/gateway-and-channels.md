@@ -91,6 +91,9 @@ public webhook URL or reverse proxy is needed.
 3. Under **Events & Callbacks → Event Configuration**, choose **Receive events
    through persistent connection (WebSocket)** and subscribe to
    `im.message.receive_v1`.
+   - *(Optional, for clickable card buttons)* Under **Events & Callbacks →
+     Callbacks**, also choose **Receive callbacks through persistent
+     connection** and subscribe to `card.action.trigger`.
 4. Add `channels.feishu` to `~/.wally/config.json` and start `wally gateway`:
 
 ```json
@@ -113,6 +116,15 @@ Only `enabled`, `appId` (or `WALLY_FEISHU_APP_ID`), and `appSecret` (or
 for international Lark. With an empty `allowFrom`, DM strangers receive a
 10-minute pairing code (`wally pairing approve <code>`). Replies are delivered
 as Feishu schema-2.0 interactive Markdown cards.
+
+- **Streaming cards & interactive buttons:** while a turn runs, Wally streams
+  tool progress (`⏳ ...`) and partial reply text into a single live-updating
+  card via `PATCH /open-apis/im/v1/messages/{id}` (throttled ~700 ms) and
+  replaces it in place with the final Markdown reply. Outbound button rows
+  (such as Tool Approval prompts and `message` tool buttons) render as
+  clickable Schema 2.0 callback buttons; clicks arrive over the same WebSocket
+  as `card.action.trigger`, show a toast confirmation, replace the card's
+  buttons with the chosen label, and dispatch the selection back to Wally.
 
 - **Media, files, voice & replies:** inbound images (including images embedded
   in rich-text `post` messages), files (PDF, DOCX, etc.), audio, and videos are

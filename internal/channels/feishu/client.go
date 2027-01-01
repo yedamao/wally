@@ -184,29 +184,37 @@ func (c *client) getWSEndpoint(ctx context.Context) (wsEndpoint, error) {
 	return res.Data, nil
 }
 
-func (c *client) sendCard(ctx context.Context, chatID, replyTo, markdown string) error {
-	card, _ := json.Marshal(map[string]any{
-		"schema": "2.0",
-		"body": map[string]any{
-			"elements": []map[string]any{
-				{"tag": "markdown", "content": markdown},
-			},
-		},
+func (c *client) sendCard(ctx context.Context, chatID, replyTo, markdown string) (string, error) {
+	return c.sendCardJSON(ctx, chatID, replyTo, buildCardJSON(markdown, nil, ""))
+}
+
+func (c *client) sendCardJSON(ctx context.Context, chatID, replyTo, cardJSON string) (string, error) {
+	return c.sendMessage(ctx, chatID, replyTo, "interactive", cardJSON)
+}
+
+func (c *client) patchCardJSON(ctx context.Context, messageID, cardJSON string) error {
+	endpoint := c.apiBase + "/open-apis/im/v1/messages/" + url.PathEscape(messageID)
+	body, _ := json.Marshal(map[string]any{
+		"msg_type": "interactive",
+		"content":  cardJSON,
 	})
-	return c.sendMessage(ctx, chatID, replyTo, "interactive", string(card))
+	_, err := c.doAuthedJSON(ctx, http.MethodPatch, endpoint, body)
+	return err
 }
 
 func (c *client) sendImage(ctx context.Context, chatID, replyTo, imageKey string) error {
 	content, _ := json.Marshal(map[string]string{"image_key": imageKey})
-	return c.sendMessage(ctx, chatID, replyTo, "image", string(content))
+	_, err := c.sendMessage(ctx, chatID, replyTo, "image", string(content))
+	return err
 }
 
 func (c *client) sendFile(ctx context.Context, chatID, replyTo, fileKey string) error {
 	content, _ := json.Marshal(map[string]string{"file_key": fileKey})
-	return c.sendMessage(ctx, chatID, replyTo, "file", string(content))
+	_, err := c.sendMessage(ctx, chatID, replyTo, "file", string(content))
+	return err
 }
 
-func (c *client) sendMessage(ctx context.Context, chatID, replyTo, msgType, content string) error {
+func (c *client) sendMessage(ctx context.Context, chatID, replyTo, msgType, content string) (string, error) {
 	var endpoint string
 	var payload map[string]any
 	if replyTo != "" {
@@ -224,8 +232,17 @@ func (c *client) sendMessage(ctx context.Context, chatID, replyTo, msgType, cont
 		}
 	}
 	body, _ := json.Marshal(payload)
-	_, err := c.doAuthedJSON(ctx, http.MethodPost, endpoint, body)
-	return err
+	raw, err := c.doAuthedJSON(ctx, http.MethodPost, endpoint, body)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Data struct {
+			MessageID string `json:"message_id"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &res)
+	return res.Data.MessageID, nil
 }
 
 // doAuthedJSON executes a JSON request with tenant_access_token auth,
