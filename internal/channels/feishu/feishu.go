@@ -81,11 +81,15 @@ type Channel struct {
 
 	combiner *frameCombiner
 
-	mu        sync.Mutex
-	started   bool
-	cancel    context.CancelFunc
-	reactions map[string]*typingReaction // chat_id -> active Typing reaction
-	wg        sync.WaitGroup
+	mu             sync.Mutex
+	started        bool
+	cancel         context.CancelFunc
+	reactions      map[string]*typingReaction // chat_id -> active Typing reaction
+	streams        map[string]*streamState    // chat_id -> live streaming card
+	cardTexts      map[string]string          // message_id -> markdown body of button card
+	cardOrder      []string
+	streamInterval time.Duration
+	wg             sync.WaitGroup
 }
 
 type typingReaction struct {
@@ -105,18 +109,21 @@ func New(cfg Config, deps channels.Deps, opts Options) (*Channel, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	c := &Channel{
-		cfg:         cfg,
-		api:         newClient(cfg, opts.HTTPClient),
-		bus:         deps.Bus,
-		log:         log,
-		pairing:     opts.Pairing,
-		workspace:   opts.Workspace,
-		ssrf:        opts.SSRF,
-		transcriber: opts.Transcriber,
-		allow:       map[string]bool{},
-		seen:        map[string]struct{}{},
-		combiner:    newFrameCombiner(),
-		reactions:   map[string]*typingReaction{},
+		cfg:            cfg,
+		api:            newClient(cfg, opts.HTTPClient),
+		bus:            deps.Bus,
+		log:            log,
+		pairing:        opts.Pairing,
+		workspace:      opts.Workspace,
+		ssrf:           opts.SSRF,
+		transcriber:    opts.Transcriber,
+		allow:          map[string]bool{},
+		seen:           map[string]struct{}{},
+		combiner:       newFrameCombiner(),
+		reactions:      map[string]*typingReaction{},
+		streams:        map[string]*streamState{},
+		cardTexts:      map[string]string{},
+		streamInterval: defaultStreamInterval,
 	}
 	for _, a := range cfg.AllowFrom {
 		a = strings.TrimSpace(a)
@@ -180,7 +187,18 @@ func (c *Channel) Stop(ctx context.Context) error {
 			tr.timer.Stop()
 		}
 	}
+	streams := c.streams
+	c.streams = map[string]*streamState{}
 	c.mu.Unlock()
+	for _, st := range streams {
+		st.mu.Lock()
+		st.finalized = true
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.mu.Unlock()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -202,16 +220,27 @@ func (c *Channel) Stop(ctx context.Context) error {
 	}
 }
 
-// Send delivers msg to a Feishu chat: any media/file attachments first,
-// followed by interactive Markdown card(s).
+// Send delivers msg to a Feishu chat: streamed updates patch a live Schema 2.0
+// card in place, media/file attachments upload ahead of text, and buttons
+// render as clickable Schema 2.0 callback buttons.
 func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 	if bus.IsStreamed(msg) {
-		return nil
+		return c.handleStreamUpdate(ctx, msg)
 	}
-	defer c.stopTyping(msg.ChatID)
 
-	text := strings.TrimSpace(bus.WithButtonsText(msg.Content, msg.Buttons))
-	if text == "" && len(msg.Media) == 0 {
+	// Mid-turn interactive button prompts (such as Tool Approval Gate prompts)
+	// carry Buttons without a final ContextUsage snapshot; deliver them as
+	// their own card without tearing down the chat's active streaming card or
+	// typing reaction.
+	_, hasUsage := bus.ContextUsageOf(msg)
+	midTurnButtons := len(msg.Buttons) > 0 && !hasUsage && len(msg.Media) == 0
+
+	if !midTurnButtons {
+		defer c.stopTyping(msg.ChatID)
+	}
+
+	text := strings.TrimSpace(msg.Content)
+	if text == "" && len(msg.Media) == 0 && len(msg.Buttons) == 0 {
 		return nil
 	}
 	replyTo := ""
@@ -220,6 +249,15 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 			replyTo = msg.ReplyTo
 		} else if id, _ := msg.Metadata["message_id"].(string); id != "" {
 			replyTo = id
+		}
+	}
+
+	var streamMsgID string
+	if !midTurnButtons {
+		if st := c.takeStream(msg.ChatID); st != nil {
+			st.mu.Lock()
+			streamMsgID = st.messageID
+			st.mu.Unlock()
 		}
 	}
 
@@ -247,7 +285,7 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 		replied = true
 	}
 
-	if text == "" {
+	if text == "" && len(msg.Buttons) == 0 {
 		if !replied && firstMediaErr != nil {
 			return channels.Permanent(firstMediaErr)
 		}
@@ -255,18 +293,45 @@ func (c *Channel) Send(ctx context.Context, msg bus.OutboundMessage) error {
 	}
 
 	chunks := chunkRunes(text, maxChunkSize)
+	if len(chunks) == 0 {
+		chunks = []string{""}
+	}
 	for i, ch := range chunks {
+		var rowButtons [][]string
+		if i == len(chunks)-1 {
+			rowButtons = msg.Buttons
+		}
+		cardJSON := buildCardJSON(ch, rowButtons, "")
+
+		// Reuse the live streaming card for chunk 0 when no media was sent first.
+		if i == 0 && streamMsgID != "" && !replied {
+			if err := c.api.patchCardJSON(ctx, streamMsgID, cardJSON); err == nil {
+				if len(rowButtons) > 0 {
+					c.rememberCardText(streamMsgID, ch)
+				}
+				replied = true
+				continue
+			} else {
+				c.log.Debug("feishu: final card patch failed; sending new card", "message_id", streamMsgID, "error", err)
+			}
+		}
+
 		rt := ""
 		if i == 0 && !replied {
 			rt = replyTo
 		}
-		if err := c.api.sendCard(ctx, msg.ChatID, rt, ch); err != nil {
+		sentID, err := c.api.sendCardJSON(ctx, msg.ChatID, rt, cardJSON)
+		if err != nil {
 			var ae *apiError
 			if errors.As(err, &ae) && (ae.authRejected() || ae.Code == 230001 || ae.Code == 230002) {
 				return channels.Permanent(err)
 			}
 			return err
 		}
+		if len(rowButtons) > 0 && sentID != "" {
+			c.rememberCardText(sentID, ch)
+		}
+		replied = true
 	}
 	return nil
 }
@@ -457,7 +522,8 @@ func (c *Channel) connectAndServe(ctx context.Context) error {
 		if f.Method == frameMethodControl {
 			continue
 		}
-		if f.Method != frameMethodData || f.header(headerType) != msgTypeEvent {
+		frameType := f.header(headerType)
+		if f.Method != frameMethodData || (frameType != msgTypeEvent && frameType != msgTypeCard) {
 			continue
 		}
 		sum, _ := strconv.Atoi(f.header(headerSum))
@@ -471,13 +537,18 @@ func (c *Channel) connectAndServe(ctx context.Context) error {
 		// breach Feishu's 3-second WebSocket ACK timeout.
 		t0 := time.Now()
 		payloadCopy := append([]byte(nil), payload...)
-		c.wg.Go(func() {
-			c.handleEvent(ctx, payloadCopy)
-		})
+		ackPayload := []byte(`{"code":200}`)
+		if frameType == msgTypeCard {
+			ackPayload = c.handleCardAction(ctx, payloadCopy)
+		} else {
+			c.wg.Go(func() {
+				c.handleEvent(ctx, payloadCopy)
+			})
+		}
 
 		ack := f
 		ack.setHeader(headerBizRT, strconv.FormatInt(time.Since(t0).Milliseconds(), 10))
-		ack.Payload = []byte(`{"code":200}`)
+		ack.Payload = ackPayload
 		ackCtx, cancelAck := context.WithTimeout(ctx, 10*time.Second)
 		if err := writeFrame(ackCtx, ack); err != nil {
 			cancelAck()
@@ -574,7 +645,7 @@ func (c *Channel) handleEvent(ctx context.Context, raw []byte) {
 				return
 			}
 			c.log.Info("feishu: sent a pairing code; approve it with 'wally pairing approve <code>'", "code", code, "sender", senderID)
-			if err := c.api.sendCard(ctx, msg.ChatID, msg.MessageID, pairing.Reply(code)); err != nil {
+			if _, err := c.api.sendCard(ctx, msg.ChatID, msg.MessageID, pairing.Reply(code)); err != nil {
 				c.log.Warn("feishu: send pairing card failed", "chat_id", msg.ChatID, "sender", senderID, "error", err)
 			}
 		}

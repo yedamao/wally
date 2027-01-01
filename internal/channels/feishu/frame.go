@@ -24,6 +24,7 @@ const (
 	msgTypePing  = "ping"
 	msgTypePong  = "pong"
 	msgTypeEvent = "event"
+	msgTypeCard  = "card"
 )
 
 type frameHeader struct {
