@@ -104,10 +104,11 @@ type Config struct {
 	// Channels maps a channel name (such as "telegram") to its settings,
 	// a JSON object with at least "enabled". `nanobot gateway` runs the
 	// enabled ones; each channel parses its own section.
-	Channels map[string]json.RawMessage `json:"channels"`
-	Gateway  GatewayConfig              `json:"gateway"`
-	API      APIConfig                  `json:"api"`
-	Langfuse LangfuseConfig             `json:"langfuse"`
+	Channels  map[string]json.RawMessage `json:"channels"`
+	Gateway   GatewayConfig              `json:"gateway"`
+	API       APIConfig                  `json:"api"`
+	Langfuse  LangfuseConfig             `json:"langfuse"`
+	Redaction RedactionConfig            `json:"redaction"`
 }
 
 // AgentsConfig holds agent settings.
@@ -456,10 +457,11 @@ func Default() *Config {
 				SaveDir:            DefaultImageSaveDir,
 			},
 		},
-		Channels: map[string]json.RawMessage{},
-		Gateway:  defaultGateway(),
-		API:      defaultAPI(),
-		Langfuse: defaultLangfuse(),
+		Channels:  map[string]json.RawMessage{},
+		Gateway:   defaultGateway(),
+		API:       defaultAPI(),
+		Langfuse:  defaultLangfuse(),
+		Redaction: defaultRedaction(),
 	}
 }
 
@@ -755,6 +757,7 @@ func (c *Config) Validate() error {
 	validateGateway(c.Gateway, bad)
 	validateAPI(c.API, bad)
 	validateLangfuse(c.Langfuse, bad)
+	validateRedaction(c.Redaction, bad)
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config: %w", errors.Join(errs...))
 	}

@@ -54,7 +54,16 @@ Legacy `NANOBOT_GO_*` environment variables and a pre-existing
   "channels": {},
   "gateway": {"host": "127.0.0.1", "port": 18790, "shutdownTimeout": 30,
               "heartbeat": {"enabled": true, "intervalS": 1800}},
-  "api": {"enabled": false, "host": "127.0.0.1", "port": 8900, "timeout": 120, "apiKey": ""}
+  "api": {"enabled": false, "host": "127.0.0.1", "port": 8900, "timeout": 120, "apiKey": ""},
+  "redaction": {
+    "enabled": false,
+    "secrets": true,
+    "pii": true,
+    "piiTypes": ["email", "phone", "cn_id", "card"],
+    "redactToolOutputs": true,
+    "redactConfigSecrets": true,
+    "rules": []
+  }
 }
 ```
 

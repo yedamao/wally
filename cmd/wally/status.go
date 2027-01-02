@@ -131,6 +131,7 @@ func (a *app) status(ctx context.Context, args []string) error {
 			keySource(lfPubInFile, config.LangfusePublicKeyFromEnv(a.getenv) != ""),
 			keySource(lfSecInFile, config.LangfuseSecretKeyFromEnv(a.getenv) != ""))
 	}
+	row("Redaction:", "%s", redactionSummary(cfg.Redaction))
 	row("API keys:", "")
 	for _, p := range config.Presets() {
 		row("  "+p.Name, "%s", keySource(keyInFile[p.Name], a.getenv(config.EnvKeyName(p.Name)) != "" || a.getenv(config.LegacyEnvKeyName(p.Name)) != ""))
@@ -216,4 +217,30 @@ func onOff(b bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+func redactionSummary(r config.RedactionConfig) string {
+	if !r.Enabled {
+		return "off"
+	}
+	var parts []string
+	if r.Secrets {
+		parts = append(parts, "secrets")
+	}
+	if r.PII && len(r.PIITypes) > 0 {
+		parts = append(parts, "pii ("+strings.Join(r.PIITypes, ", ")+")")
+	}
+	if r.RedactToolOutputs {
+		parts = append(parts, "tool outputs")
+	}
+	if r.RedactConfigSecrets {
+		parts = append(parts, "config secrets")
+	}
+	if len(r.Rules) > 0 {
+		parts = append(parts, fmt.Sprintf("%d custom rules", len(r.Rules)))
+	}
+	if len(parts) == 0 {
+		return "on (no detectors enabled)"
+	}
+	return "on (" + strings.Join(parts, "; ") + ")"
 }
