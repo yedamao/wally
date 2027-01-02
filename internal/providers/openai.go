@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 // DefaultOpenAIBaseURL is the OpenAI API root; /chat/completions is appended.
@@ -31,8 +32,9 @@ type OpenAIConfig struct {
 
 // OpenAI talks to OpenAI-compatible chat completions endpoints.
 type OpenAI struct {
-	cfg OpenAIConfig
-	ep  httpEndpoint
+	cfg    OpenAIConfig
+	ep     httpEndpoint
+	noTemp sync.Map // model names known to reject temperature
 }
 
 // NewOpenAI returns an OpenAI-compatible provider.
@@ -51,6 +53,13 @@ func (o *OpenAI) Name() string { return o.cfg.Name }
 // Chat implements Provider. With req.OnDelta set the response is streamed
 // as server-sent events (see chatStream).
 func (o *OpenAI) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	model := cmp.Or(req.Model, o.cfg.Model)
+	return chatWithTemperatureFallback(&o.noTemp, model, req, func(r ChatRequest) (*ChatResponse, error) {
+		return o.chatOnce(ctx, r)
+	})
+}
+
+func (o *OpenAI) chatOnce(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
 	wire := o.buildRequest(req)
 	if req.OnDelta != nil {
 		wire.Stream = true
