@@ -178,6 +178,44 @@ Changes saved to `tools.ssrfWhitelist` on the WebUI **Tools** page apply to
 the running gateway immediately (and retry previously blocked MCP servers).
 Fetched content is marked as untrusted data for the model.
 
+### Model Request Redaction & PII Vault
+
+Enable `redaction` in `config.json` to keep secrets and personal data out of
+outbound LLM requests (and Langfuse traces):
+
+```json
+{
+  "redaction": {
+    "enabled": true,
+    "secrets": true,
+    "pii": true,
+    "piiTypes": ["email", "phone", "cn_id", "card"],
+    "redactToolOutputs": true,
+    "redactConfigSecrets": true,
+    "rules": [
+      {"name": "employee_id", "pattern": "\\bEMP-\\d{6}\\b", "action": "vault"}
+    ]
+  }
+}
+```
+
+- **One-way secret scrubbing (`secrets`, `redactConfigSecrets`, `redactToolOutputs`):**
+  replaces PEM private keys, API keys (`sk-`, `ghp_`, `AKIA`, `AIza`, `xox*`,
+  `glpat-`), JWTs, `Authorization` / `Bearer` tokens, URL credentials, secret
+  `key=value` assignments, configured secrets from `config.json`, and custom
+  `"redact"` regex rules with `[REDACTED:<kind>]`. When `redactToolOutputs` is
+  true, tool results are scrubbed before entering SQLite session history.
+- **Reversible PII vault (`pii`, `piiTypes`, custom `"vault"` rules):**
+  replaces emails, phone numbers (China mobile + international), checksum-verified
+  18-digit China Resident IDs (`cn_id`), Luhn-verified payment cards (`card`),
+  optional IPv4 addresses (`ip`), and custom `"vault"` regex matches with
+  deterministic placeholders (`<<PII:PHONE_1>>`, `<<PII:EMAIL_1>>`, …) on every
+  outbound request (keeping prompt prefixes cache-friendly). Wally automatically
+  restores the real values in model replies, streaming deltas, and tool-call
+  arguments so tools execute with real values while the LLM (and Langfuse) never
+  see raw PII. `ProviderData` signatures (`thought_signature`, signed `thinking`)
+  are preserved untouched.
+
 ### Credentials, Channels & Durability
 
 - **File permissions:** `config.json`, SQLite session databases, `pairing.json`,

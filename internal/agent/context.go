@@ -106,6 +106,8 @@ type ContextBuilder struct {
 	skills func() string
 	// deferredTools returns the deferred MCP tools summary (see WithDeferredTools).
 	deferredTools func() string
+	// privacyNote explains reversible PII placeholders when active.
+	privacyNote string
 }
 
 // NewContextBuilder returns a builder for the given absolute workspace.
@@ -136,6 +138,13 @@ func (b *ContextBuilder) WithDeferredTools(summary func() string) *ContextBuilde
 	return b
 }
 
+// WithPrivacyNote appends a static privacy/redaction note to the system prompt
+// when reversible PII vaulting is active. It returns b.
+func (b *ContextBuilder) WithPrivacyNote(note string) *ContextBuilder {
+	b.privacyNote = strings.TrimSpace(note)
+	return b
+}
+
 // SystemPrompt builds the system prompt for a turn on channel.
 func (b *ContextBuilder) SystemPrompt(channel string) string {
 	parts := []string{b.identity(channel)}
@@ -143,6 +152,9 @@ func (b *ContextBuilder) SystemPrompt(channel string) string {
 		parts = append(parts, s)
 	}
 	parts = append(parts, toolGuidance)
+	if b.privacyNote != "" {
+		parts = append(parts, b.privacyNote)
+	}
 	if b.deferredTools != nil {
 		if s := strings.TrimSpace(b.deferredTools()); s != "" {
 			parts = append(parts, s)

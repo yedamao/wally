@@ -22,6 +22,7 @@ import (
 	"github.com/yedamao/wally/internal/mcp"
 	"github.com/yedamao/wally/internal/memory"
 	"github.com/yedamao/wally/internal/providers"
+	"github.com/yedamao/wally/internal/redact"
 	"github.com/yedamao/wally/internal/security"
 	"github.com/yedamao/wally/internal/session"
 	"github.com/yedamao/wally/internal/skills"
@@ -65,6 +66,7 @@ type setup struct {
 	ws         *security.Workspace
 	provider   providers.Provider
 	tracer     *langfuse.Tracer
+	redactor   *redact.Redactor
 	logger     *slog.Logger
 }
 
@@ -154,17 +156,54 @@ func (a *app) load(f *commonFlags, opts loadOptions) (*setup, error) {
 		}
 	}
 
+	var redactor *redact.Redactor
+	if cfg.Redaction.Enabled {
+		var configSecrets []string
+		if cfg.Redaction.RedactConfigSecrets {
+			configSecrets = cfg.CollectSecrets(a.getenv)
+		}
+		rules := make([]redact.Rule, len(cfg.Redaction.Rules))
+		for i, r := range cfg.Redaction.Rules {
+			rules[i] = redact.Rule{Name: r.Name, Pattern: r.Pattern, Action: r.EffectiveAction()}
+		}
+		redactor, err = redact.New(redact.Config{
+			Secrets:       cfg.Redaction.Secrets,
+			PII:           cfg.Redaction.PII,
+			PIITypes:      cfg.Redaction.PIITypes,
+			ConfigSecrets: configSecrets,
+			Rules:         rules,
+		})
+		if err != nil {
+			if tracer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				_ = tracer.Close(ctx)
+				cancel()
+			}
+			return nil, err
+		}
+	}
+
+	wrapProvider := func(p providers.Provider, model string) providers.Provider {
+		if tracer != nil {
+			p = langfuse.WrapProvider(tracer, p, model, cfg.Agents.Defaults.MaxTokens)
+		}
+		if redactor != nil {
+			p = redact.WrapProvider(p, redactor)
+		}
+		return p
+	}
+
 	var provider providers.Provider
 	if a.newProvider != nil {
 		provider, err = a.newProvider(cfg)
-		if err == nil && tracer != nil {
-			provider = langfuse.WrapProvider(tracer, provider, cfg.Agents.Defaults.Model, cfg.Agents.Defaults.MaxTokens)
+		if err == nil {
+			provider = wrapProvider(provider, cfg.Agents.Defaults.Model)
 		}
 	} else {
 		var pOpts config.ProviderOptions
-		if tracer != nil {
+		if tracer != nil || redactor != nil {
 			pOpts.Wrap = func(p providers.Provider, t config.Target) providers.Provider {
-				return langfuse.WrapProvider(tracer, p, t.Model, cfg.Agents.Defaults.MaxTokens)
+				return wrapProvider(p, t.Model)
 			}
 		}
 		provider, _, err = cfg.BuildProvider(pOpts)
@@ -177,7 +216,7 @@ func (a *app) load(f *commonFlags, opts loadOptions) (*setup, error) {
 		}
 		return nil, err
 	}
-	return &setup{cfg: cfg, configPath: path, ws: ws, provider: provider, tracer: tracer, logger: logger}, nil
+	return &setup{cfg: cfg, configPath: path, ws: ws, provider: provider, tracer: tracer, redactor: redactor, logger: logger}, nil
 }
 
 // runtimeOptions tune buildRuntime for a command.
@@ -321,13 +360,17 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		Tools:   cfg.Tools.Approval.Tools,
 		Timeout: time.Duration(cfg.Tools.Approval.EffectiveTimeoutS()) * time.Second,
 	}, promptApproval)
-	reg := tools.NewRegistry(
+	regOpts := []tools.Option{
 		tools.WithApprover(approvals),
 		tools.WithDeferredMCP(tools.DeferredPolicy{
 			Mode:      tools.DeferredMode(cfg.Tools.MCPToolSearch.EffectiveMode()),
 			Threshold: cfg.Tools.MCPToolSearch.EffectiveThreshold(),
 		}),
-	)
+	}
+	if s.redactor != nil && cfg.Redaction.RedactToolOutputs {
+		regOpts = append(regOpts, tools.WithOutputRedactor(s.redactor.RedactSecrets))
+	}
+	reg := tools.NewRegistry(regOpts...)
 	// Search and fetch keys are resolved here and never saved.
 	searchKey := cfg.WebSearchAPIKey(a.getenv)
 	deepSeekKey := cfg.DeepSeekToolsAPIKey(a.getenv)
@@ -436,9 +479,15 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 	var resolveProvider func(providerName, model string) (providers.Provider, string, error)
 	if a.newProvider == nil {
 		var pOpts config.ProviderOptions
-		if s.tracer != nil {
+		if s.tracer != nil || s.redactor != nil {
 			pOpts.Wrap = func(p providers.Provider, t config.Target) providers.Provider {
-				return langfuse.WrapProvider(s.tracer, p, t.Model, cfg.Agents.Defaults.MaxTokens)
+				if s.tracer != nil {
+					p = langfuse.WrapProvider(s.tracer, p, t.Model, cfg.Agents.Defaults.MaxTokens)
+				}
+				if s.redactor != nil {
+					p = redact.WrapProvider(p, s.redactor)
+				}
+				return p
 			}
 		}
 		var cacheMu sync.Mutex
@@ -465,13 +514,22 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 			return p, target.Model, nil
 		}
 	}
+	ctxBuilder := agent.NewContextBuilder(ws.Root).
+		WithAllowedPaths(ws.AllowedPaths).
+		WithSkills(rt.skills.Summary).
+		WithDeferredTools(reg.DeferredSummary)
+	privacyNote := ""
+	if s.redactor != nil && s.redactor.HasVault() {
+		privacyNote = redact.PrivacyPromptNote
+		ctxBuilder.WithPrivacyNote(privacyNote)
+	}
 	loop, err := agent.NewLoop(agent.LoopConfig{
 		Bus:                 opts.bus,
 		Provider:            provider,
 		ResolveProvider:     resolveProvider,
 		Tools:               reg,
 		Sessions:            sessions,
-		Context:             agent.NewContextBuilder(ws.Root).WithAllowedPaths(ws.AllowedPaths).WithSkills(rt.skills.Summary).WithDeferredTools(reg.DeferredSummary),
+		Context:             ctxBuilder,
 		MaxIterations:       d.MaxToolIterations,
 		MaxTokens:           d.MaxTokens,
 		Temperature:         &d.Temperature,
@@ -514,6 +572,7 @@ func (a *app) buildRuntime(f *commonFlags, opts runtimeOptions) (rt *agentRuntim
 		Tools:         reg,
 		Workspace:     ws.Root,
 		AllowedPaths:  ws.AllowedPaths,
+		PrivacyNote:   privacyNote,
 		MaxIterations: subIter,
 		MaxTokens:     d.MaxTokens,
 		Temperature:   &d.Temperature,

@@ -34,6 +34,7 @@ var validName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 type Registry struct {
 	maxResultChars int
 	approver       *ApprovalGate
+	redactOutput   func(string) string
 
 	mu                 sync.RWMutex
 	deferred           DeferredPolicy
@@ -59,6 +60,12 @@ func WithApprover(g *ApprovalGate) Option {
 // WithDeferredMCP configures deferred, searchable loading for MCP tools.
 func WithDeferredMCP(p DeferredPolicy) Option {
 	return func(r *Registry) { r.deferred = normalizeDeferredPolicy(p) }
+}
+
+// WithOutputRedactor scrubs every tool result before it is returned to the
+// model or stored in session history (for example, one-way secret redaction).
+func WithOutputRedactor(fn func(string) string) Option {
+	return func(r *Registry) { r.redactOutput = fn }
 }
 
 // SetDeferredPolicy updates the registry's deferred MCP loading policy.
@@ -161,6 +168,7 @@ func (r *Registry) CloneExcept(exclude ...string) *Registry {
 	out := &Registry{
 		maxResultChars:     r.maxResultChars,
 		approver:           r.approver,
+		redactOutput:       r.redactOutput,
 		deferred:           r.deferred,
 		excludeSearchTools: r.excludeSearchTools || skip[SearchToolsName],
 		tools:              make(map[string]Tool, len(r.tools)),
@@ -202,6 +210,9 @@ func (r *Registry) Definitions() []Definition {
 // tools, malformed arguments and tool panics all become error results.
 func (r *Registry) Execute(ctx context.Context, name string, args json.RawMessage) Result {
 	res := r.execute(ctx, name, args)
+	if r.redactOutput != nil && res.Content != "" {
+		res.Content = r.redactOutput(res.Content)
+	}
 	if res.IsError && !strings.HasSuffix(res.Content, errorHint) {
 		res.Content += errorHint
 	}
