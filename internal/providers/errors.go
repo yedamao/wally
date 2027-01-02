@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
+	"sync"
 )
 
 // Kind classifies a provider failure.
@@ -81,4 +83,78 @@ func transportError(provider string, err error) *APIError {
 		kind = KindTimeout
 	}
 	return &APIError{Provider: provider, Kind: kind, Err: err}
+}
+
+// isTemperatureUnsupportedError reports whether err indicates that the target
+// model rejects or deprecates the temperature parameter (e.g. Claude Opus 4.7+/5.x,
+// OpenAI o1/o3/gpt-5 reasoning models, or proxies forwarding to them).
+func isTemperatureUnsupportedError(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	msg := strings.ToLower(apiErr.Message)
+	if !strings.Contains(msg, "temperature") {
+		return false
+	}
+	for _, hint := range []string{
+		"deprecated",
+		"not supported",
+		"unsupported",
+		"does not support",
+		"not allowed",
+		"cannot be set",
+		"cannot be used",
+		"not valid",
+		"unknown parameter",
+		"only the default",
+		"must be 1",
+		"only be set to 1",
+		"cannot set both",
+	} {
+		if strings.Contains(msg, hint) {
+			return true
+		}
+	}
+	return false
+}
+
+// chatWithTemperatureFallback executes send(req). When req.Temperature is set
+// and the model rejects temperature, it records model in noTemp and retries
+// once with Temperature omitted (provided no stream deltas were already emitted).
+func chatWithTemperatureFallback(noTemp *sync.Map, model string, req ChatRequest, send func(ChatRequest) (*ChatResponse, error)) (*ChatResponse, error) {
+	if req.Temperature != nil {
+		if _, skip := noTemp.Load(model); skip {
+			req.Temperature = nil
+		}
+	}
+	if req.Temperature == nil {
+		return send(req)
+	}
+	var emitted bool
+	attempt := req
+	if orig := req.OnDelta; orig != nil {
+		attempt.OnDelta = func(d string) {
+			if d != "" {
+				emitted = true
+			}
+			orig(d)
+		}
+	}
+	if orig := req.OnThinking; orig != nil {
+		attempt.OnThinking = func(d string) {
+			if d != "" {
+				emitted = true
+			}
+			orig(d)
+		}
+	}
+	resp, err := send(attempt)
+	if err == nil || emitted || !isTemperatureUnsupportedError(err) {
+		return resp, err
+	}
+	noTemp.Store(model, struct{}{})
+	retryReq := req
+	retryReq.Temperature = nil
+	return send(retryReq)
 }

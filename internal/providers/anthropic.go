@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // Anthropic defaults.
@@ -37,8 +38,9 @@ type AnthropicConfig struct {
 
 // Anthropic talks to the Anthropic Messages API.
 type Anthropic struct {
-	cfg AnthropicConfig
-	ep  httpEndpoint
+	cfg    AnthropicConfig
+	ep     httpEndpoint
+	noTemp sync.Map // model names known to reject temperature
 }
 
 // NewAnthropic returns an Anthropic provider.
@@ -58,6 +60,13 @@ func (a *Anthropic) Name() string { return "anthropic" }
 // Chat implements Provider. With req.OnDelta set the response is streamed
 // as server-sent events (see chatStream).
 func (a *Anthropic) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	model := cmp.Or(req.Model, a.cfg.Model)
+	return chatWithTemperatureFallback(&a.noTemp, model, req, func(r ChatRequest) (*ChatResponse, error) {
+		return a.chatOnce(ctx, r)
+	})
+}
+
+func (a *Anthropic) chatOnce(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
 	wire := a.buildRequest(req)
 	wire.Stream = req.OnDelta != nil
 	body, err := json.Marshal(wire)
